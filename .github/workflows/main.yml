@@ -36,12 +36,16 @@ jobs:
           gradle-version: "9.3.1"
 
       - name: Configurar Firebase Android (google-services.json)
-        if: ${{ secrets.GOOGLE_SERVICES_JSON != '' }}
         shell: bash
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
-          printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            echo "Configuración de Firebase aplicada correctamente."
+          else
+            echo "No se configuró GOOGLE_SERVICES_JSON. Continuando sin Firebase."
+          fi
 
       - name: Preparar debug.keystore si no existe
         if: ${{ env.BUILD_TYPE == 'debug' }}
