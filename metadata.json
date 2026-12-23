@@ -1,0 +1,6 @@
+{
+  "name": "TapLink",
+  "description": "App móvil minimalista para repartidores de delivery de restaurantes conectada a la API v1.1 de TapLink.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

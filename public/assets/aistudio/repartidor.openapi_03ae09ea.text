@@ -1,0 +1,624 @@
+openapi: 3.1.0
+info:
+  title: TapLink · Reparto móvil
+  version: 1.1.0
+  description: |
+    Operación nativa de cuentas de repartidor aprobadas. Importes en céntimos PEN.
+    Enviar Accept: application/json y el Bearer del dominio de reparto. El aviso FCM se describe en
+    components.schemas.AvisoOferta y no corresponde a una ruta HTTP.
+servers:
+  - url: https://{dominio}/api/v1
+    variables:
+      dominio:
+        default: reparto.taplink.test
+        description: Dominio de reparto del entorno, sin esquema ni ruta.
+security:
+  - BearerReparto: []
+paths:
+  /sesion:
+    post:
+      operationId: iniciarSesion
+      summary: Ingresar con una cuenta de reparto aprobada
+      description: Una sesión móvil por cuenta. Un ingreso válido reemplaza el anterior y conserva la disponibilidad de la cuenta.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: {type: string, format: email, maxLength: 255}
+                password: {type: string, format: password, minLength: 1, maxLength: 128, writeOnly: true}
+                fcm_token: {$ref: '#/components/schemas/FcmToken'}
+      responses:
+        '201':
+          description: Token opaco con vencimiento a los 30 días
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/Sesion'}
+                  - type: object
+                    required: [token, token_type]
+                    properties:
+                      token: {type: string, minLength: 64, maxLength: 64, readOnly: true}
+                      token_type: {type: string, const: Bearer}
+        '401': {$ref: '#/components/responses/NoAutenticado'}
+        '403':
+          description: Credenciales correctas pero la cuenta aún no está aprobada o está inhabilitada
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '415': {$ref: '#/components/responses/TipoInvalido'}
+        '422': {$ref: '#/components/responses/Validacion'}
+        '429': {$ref: '#/components/responses/Limite'}
+    get:
+      operationId: consultarSesion
+      summary: Recuperar estado de conexión y registro FCM sin renovar el token
+      responses:
+        '200':
+          description: Estado actual de la cuenta
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Sesion'}
+        '401': {$ref: '#/components/responses/NoAutenticado'}
+        '429': {$ref: '#/components/responses/Limite'}
+    delete:
+      operationId: cerrarSesion
+      summary: Desconectar, borrar el último GPS y revocar el token y registro FCM
+      responses:
+        '204': {description: Sesión cerrada. Sin cuerpo de respuesta.}
+        '401': {$ref: '#/components/responses/NoAutenticado'}
+        '429': {$ref: '#/components/responses/Limite'}
+  /dispositivo:
+    put:
+      operationId: actualizarDispositivo
+      summary: Registrar, renovar o retirar el token FCM de la sesión actual
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [fcm_token]
+              properties:
+                fcm_token: {$ref: '#/components/schemas/FcmToken'}
+      responses:
+        '200':
+          description: Registro local actualizado
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [fcm_registrado]
+                properties:
+                  fcm_registrado: {type: boolean}
+        '401': {$ref: '#/components/responses/NoAutenticado'}
+        '415': {$ref: '#/components/responses/TipoInvalido'}
+        '422': {$ref: '#/components/responses/Validacion'}
+        '429': {$ref: '#/components/responses/Limite'}
+  /conexion:
+    put:
+      operationId: cambiarConexion
+      summary: Establecer disponibilidad compartida con la web
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Conexion'}
+      responses:
+        '200':
+          description: Disponibilidad guardada
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Conexion'}
+        '401': {$ref: '#/components/responses/NoAutenticado'}
+        '415': {$ref: '#/components/responses/TipoInvalido'}
+        '422': {$ref: '#/components/responses/Validacion'}
+        '429': {$ref: '#/components/responses/Limite'}
+  /ubicacion:
+    put:
+      operationId: actualizarUbicacion
+      summary: Enviar el último punto GPS privado del repartidor conectado
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [latitud, longitud, instante]
+              properties:
+                latitud: {type: number, format: double, minimum: -90, maximum: 90}
+                longitud: {type: number, format: double, minimum: -180, maximum: 180}
+                instante:
+                  type: integer
+                  format: int64
+                  minimum: 1
+                  description: Hora de la medición en milisegundos Unix. Antigüedad menor de 90 s y adelanto máximo de 10 s.
+      responses:
+        '200':
+          description: Un punto repetido o anterior al guardado devuelve false.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [actualizada]
+                properties:
+                  actualizada: {type: boolean}
+        '401': {$ref: '#/components/responses/NoAutenticado'}
+        '409':
+          description: La cuenta está desconectada. Detener GPS.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '415': {$ref: '#/components/responses/TipoInvalido'}
+        '422': {$ref: '#/components/responses/Validacion'}
+        '429': {$ref: '#/components/responses/Limite'}
+        '503':
+          description: No se pudo guardar el punto. Enviar una muestra nueva al recuperar el servicio.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /viajes:
+    get:
+      operationId: consultarViajes
+      summary: Listar ofertas o recuperar el viaje activo
+      parameters:
+        - name: oferta
+          in: query
+          required: false
+          schema: {type: integer, minimum: 1}
+      responses:
+        '200':
+          description: Listar ofertas o recuperar el viaje activo
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PanelViajes'}
+        '401': {$ref: '#/components/responses/NoAutenticado'}
+        '422': {$ref: '#/components/responses/Validacion'}
+        '429': {$ref: '#/components/responses/Limite'}
+  /viajes/actualizar:
+    post:
+      operationId: revisarDespacho
+      summary: Revisar despachos pendientes a petición del repartidor conectado
+      responses:
+        '200':
+          description: Revisar despachos pendientes a petición del repartidor conectado
+          content:
+            application/json:
+              schema: {type: object, required: [actualizado], properties: {actualizado: {type: boolean}}}
+        '401': {$ref: '#/components/responses/NoAutenticado'}
+        '403': {$ref: '#/components/responses/NoDisponible'}
+        '429': {$ref: '#/components/responses/Limite'}
+  /viajes/{id}/aceptar:
+    post:
+      operationId: aceptarOferta
+      summary: Aceptar las condiciones de la oferta mostrada
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: integer, minimum: 1}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Aceptar'}
+      responses:
+        '200':
+          description: Aceptar las condiciones de la oferta mostrada
+          content:
+            application/json:
+              schema: {type: object, required: [estado], properties: {estado: {type: string, const: en_curso}}}
+        '401': {$ref: '#/components/responses/NoAutenticado'}
+        '404': {$ref: '#/components/responses/NoEncontrado'}
+        '415': {$ref: '#/components/responses/TipoInvalido'}
+        '422': {$ref: '#/components/responses/Validacion'}
+        '429': {$ref: '#/components/responses/Limite'}
+  /viajes/{id}/paradas/{parada}:
+    post:
+      operationId: confirmarPaso
+      summary: Confirmar el siguiente paso y todas sus paradas incluidas
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: integer, minimum: 1}
+        - name: parada
+          in: path
+          required: true
+          schema: {type: integer, minimum: 1}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Confirmar'}
+      responses:
+        '200':
+          description: Confirmar el siguiente paso y todas sus paradas incluidas
+          content:
+            application/json:
+              schema: {type: object, required: [estado], properties: {estado: {type: string, const: completada}}}
+        '401': {$ref: '#/components/responses/NoAutenticado'}
+        '404': {$ref: '#/components/responses/NoEncontrado'}
+        '409': {$ref: '#/components/responses/Conflicto'}
+        '415': {$ref: '#/components/responses/TipoInvalido'}
+        '422': {$ref: '#/components/responses/Validacion'}
+        '429': {$ref: '#/components/responses/Limite'}
+  /viajes/{id}/ubicacion:
+    put:
+      operationId: compartirUbicacion
+      summary: Compartir posición con el cliente de la entrega actual
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: integer, minimum: 1}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UbicacionEntrega'}
+      responses:
+        '200':
+          description: Compartir posición con el cliente de la entrega actual
+          content:
+            application/json:
+              schema: {type: object, required: [recibida], properties: {recibida: {type: boolean}}}
+        '401': {$ref: '#/components/responses/NoAutenticado'}
+        '404': {$ref: '#/components/responses/NoEncontrado'}
+        '409': {$ref: '#/components/responses/Conflicto'}
+        '415': {$ref: '#/components/responses/TipoInvalido'}
+        '422': {$ref: '#/components/responses/Validacion'}
+        '429': {$ref: '#/components/responses/Limite'}
+    delete:
+      operationId: ocultarUbicacion
+      summary: Ocultar la posición compartida para esa parada
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: integer, minimum: 1}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Ocultar'}
+      responses:
+        '200':
+          description: Ocultar la posición compartida para esa parada
+          content:
+            application/json:
+              schema: {type: object, required: [compartiendo], properties: {compartiendo: {type: boolean}}}
+        '401': {$ref: '#/components/responses/NoAutenticado'}
+        '404': {$ref: '#/components/responses/NoEncontrado'}
+        '415': {$ref: '#/components/responses/TipoInvalido'}
+        '422': {$ref: '#/components/responses/Validacion'}
+        '429': {$ref: '#/components/responses/Limite'}
+  /billetera:
+    get:
+      operationId: consultarBilletera
+      summary: Consultar saldo disponible, ganancias y retiros propios
+      parameters:
+        - name: desde
+          in: query
+          required: false
+          schema: {type: string, format: date}
+        - name: hasta
+          in: query
+          required: false
+          schema: {type: string, format: date}
+      responses:
+        '200':
+          description: Consultar saldo disponible, ganancias y retiros propios
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Billetera'}
+        '401': {$ref: '#/components/responses/NoAutenticado'}
+        '422': {$ref: '#/components/responses/Validacion'}
+        '429': {$ref: '#/components/responses/Limite'}
+  /retiros:
+    post:
+      operationId: solicitarRetiro
+      summary: Solicitar un retiro con clave de idempotencia
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SolicitudRetiro'}
+      responses:
+        '201':
+          description: Solicitar un retiro con clave de idempotencia
+          content:
+            application/json:
+              schema: {type: object, required: [estado], properties: {estado: {type: string, enum: [solicitado, pagado, rechazado]}}}
+        '401': {$ref: '#/components/responses/NoAutenticado'}
+        '404': {$ref: '#/components/responses/NoEncontrado'}
+        '409': {$ref: '#/components/responses/Conflicto'}
+        '415': {$ref: '#/components/responses/TipoInvalido'}
+        '422': {$ref: '#/components/responses/Validacion'}
+        '429': {$ref: '#/components/responses/Limite'}
+components:
+  securitySchemes:
+    BearerReparto:
+      type: http
+      scheme: bearer
+      bearerFormat: opaque
+  schemas:
+    Posicion:
+      type: object
+      required: [latitud, longitud, instante]
+      properties:
+        latitud: {type: number}
+        longitud: {type: number}
+        instante: {type: integer, format: int64}
+    PosicionOpcional:
+      oneOf:
+        - {$ref: '#/components/schemas/Posicion'}
+        - {type: 'null'}
+    Zona:
+      type: object
+      required: [latitud, longitud]
+      properties:
+        latitud: {type: number}
+        longitud: {type: number}
+    RecojoOferta:
+      type: object
+      required: [tipo, nombre, direccion, latitud, longitud]
+      properties:
+        tipo: {const: recojo, type: string}
+        nombre: {type: string}
+        direccion: {type: string}
+        latitud: {type: string}
+        longitud: {type: string}
+        con_adicional: {type: boolean}
+    EntregaOferta:
+      type: object
+      required: [tipo, zona]
+      properties:
+        tipo: {const: entrega, type: string}
+        zona: {$ref: '#/components/schemas/Zona'}
+        con_adicional: {type: boolean}
+    Oferta:
+      type: object
+      required: [id, bruto_centimos, comision_delivery_bp, comision_delivery_centimos, ganancia_centimos, distancia_m, calculando_ruta, origen, direccion, latitud, longitud, estado_recojo, paradas_count, pasos_count, recojos, puntos]
+      properties:
+        id: {type: integer, minimum: 1}
+        bruto_centimos: {type: integer}
+        comision_delivery_bp: {type: integer}
+        comision_delivery_centimos: {type: integer}
+        ganancia_centimos: {type: integer}
+        distancia_m: {type: [integer, 'null'], minimum: 0}
+        calculando_ruta: {type: boolean}
+        origen: {type: string}
+        direccion: {type: string}
+        latitud: {type: string}
+        longitud: {type: string}
+        estado_recojo: {type: string}
+        paradas_count: {type: integer, description: Reenviar como paradas al aceptar.}
+        pasos_count: {type: integer, description: Pasos físicos tras agrupar el adicional.}
+        recojos: {type: integer}
+        puntos: {type: array, items: {oneOf: [{$ref: '#/components/schemas/RecojoOferta'}, {$ref: '#/components/schemas/EntregaOferta'}]}}
+    Componente:
+      type: object
+      required: [nombre_producto, cantidad]
+      properties:
+        nombre_producto: {type: string}
+        cantidad: {type: number}
+        grupo_nombre: {type: [string, 'null']}
+        notas: {type: [string, 'null']}
+    Linea:
+      type: object
+      required: [nombre_producto, cantidad, componentes]
+      properties:
+        nombre_producto: {type: string}
+        cantidad: {type: number}
+        notas: {type: [string, 'null']}
+        componentes: {type: array, items: {$ref: '#/components/schemas/Componente'}}
+    PedidoDelPaso:
+      type: object
+      required: [adicional, completado, codigos]
+      properties:
+        adicional: {type: boolean}
+        completado: {type: boolean}
+        codigos: {type: array, items: {type: string}}
+        lineas: {type: array, items: {$ref: '#/components/schemas/Linea'}}
+    Paso:
+      type: object
+      required: [id, tipo, orden, estado, direccion, latitud, longitud, nombre, telefono, whatsapp_url, incluidas, listo, puede_confirmar, codigos]
+      properties:
+        id: {type: integer, minimum: 1}
+        tipo: {type: string, enum: [recojo, entrega]}
+        orden: {type: integer, minimum: 1}
+        estado: {type: string, enum: [pendiente, completada]}
+        direccion: {type: string}
+        latitud: {type: string}
+        longitud: {type: string}
+        nombre: {type: string}
+        telefono: {type: [string, 'null']}
+        whatsapp_url: {type: [string, 'null'], format: uri}
+        incluidas: {type: array, items: {type: integer, minimum: 1}}
+        listo: {type: boolean}
+        puede_confirmar: {type: boolean}
+        codigos: {type: array, items: {type: string}}
+        lineas: {type: array, items: {$ref: '#/components/schemas/Linea'}}
+        pedidos: {type: array, items: {$ref: '#/components/schemas/PedidoDelPaso'}}
+    ViajeActivo:
+      type: object
+      required: [id, bruto_centimos, comision_delivery_bp, comision_delivery_centimos, ganancia_centimos, distancia_m, calculando_ruta, estado, paradas]
+      properties:
+        id: {type: integer, minimum: 1}
+        bruto_centimos: {type: integer}
+        comision_delivery_bp: {type: integer}
+        comision_delivery_centimos: {type: integer}
+        ganancia_centimos: {type: integer}
+        distancia_m: {type: [integer, 'null'], minimum: 0}
+        calculando_ruta: {type: boolean}
+        estado: {type: string, const: en_curso}
+        paradas: {type: array, items: {$ref: '#/components/schemas/Paso'}}
+    PanelViajes:
+      type: object
+      required: [viaje, ofertas, posicionMovil]
+      properties:
+        viaje: {oneOf: [{$ref: '#/components/schemas/ViajeActivo'}, {type: 'null'}]}
+        ofertas: {type: array, items: {$ref: '#/components/schemas/Oferta'}}
+        posicionMovil: {$ref: '#/components/schemas/PosicionOpcional'}
+    Abono:
+      type: object
+      required: [viaje_id, created_at, centimos, bruto_centimos, comision_delivery_centimos, comision_delivery_bp]
+      properties:
+        viaje_id: {type: integer, minimum: 1}
+        created_at: {type: string, format: date-time}
+        centimos: {type: integer}
+        bruto_centimos: {type: integer}
+        comision_delivery_centimos: {type: integer}
+        comision_delivery_bp: {type: integer}
+    Ganancias:
+      type: object
+      required: [saldo, hoy, periodo, viajes]
+      properties:
+        saldo: {type: integer}
+        hoy: {type: integer}
+        periodo: {type: integer}
+        viajes: {type: array, items: {$ref: '#/components/schemas/Abono'}}
+    Retiro:
+      type: object
+      required: [monto_centimos, estado, created_at, referencia]
+      properties:
+        monto_centimos: {type: integer}
+        estado: {type: string, enum: [solicitado, pagado, rechazado]}
+        created_at: {type: string, format: date-time}
+        referencia: {type: [string, 'null']}
+    Billetera:
+      type: object
+      required: [ganancias, retiros]
+      properties:
+        ganancias: {$ref: '#/components/schemas/Ganancias'}
+        retiros: {type: array, items: {$ref: '#/components/schemas/Retiro'}}
+    Aceptar:
+      type: object
+      required: [ganancia_centimos, paradas]
+      properties:
+        ganancia_centimos: {type: integer, minimum: 0}
+        paradas: {type: integer, minimum: 2}
+    Confirmar:
+      type: object
+      required: [incluidas]
+      properties:
+        incluidas: {type: array, minItems: 1, maxItems: 2, uniqueItems: true, items: {type: integer, minimum: 1}}
+    UbicacionEntrega:
+      type: object
+      required: [parada_id, instante, latitud, longitud]
+      properties:
+        parada_id: {type: integer, minimum: 1}
+        instante: {type: integer, format: int64}
+        latitud: {type: number, minimum: -90, maximum: 90}
+        longitud: {type: number, minimum: -180, maximum: 180}
+    Ocultar:
+      type: object
+      required: [parada_id]
+      properties:
+        parada_id: {type: integer, minimum: 1}
+    SolicitudRetiro:
+      type: object
+      required: [monto_centimos, destino, clave]
+      properties:
+        monto_centimos: {type: integer, minimum: 1}
+        destino: {type: string, minLength: 1, maxLength: 170}
+        clave: {type: string, format: uuid}
+    FcmToken:
+      type: [string, 'null']
+      minLength: 1
+      maxLength: 4096
+      pattern: '^\S+$'
+      writeOnly: true
+      description: Token de registro FCM nativo del entorno. En PUT, enviar null para retirarlo.
+    Conexion:
+      type: object
+      required: [conectado]
+      properties:
+        conectado: {type: boolean}
+    Sesion:
+      type: object
+      required: [expira_en, repartidor, fcm_registrado]
+      properties:
+        expira_en: {type: string, format: date-time}
+        fcm_registrado: {type: boolean}
+        repartidor:
+          type: object
+          required: [id, name, conectado]
+          properties:
+            id: {type: integer, format: int64}
+            name: {type: string}
+            conectado: {type: boolean}
+    AvisoOferta:
+      description: Mensaje FCM entrante. Todos los valores de data son cadenas.
+      type: object
+      required: [notification, data]
+      properties:
+        notification:
+          type: object
+          required: [title, body]
+          properties:
+            title: {type: string}
+            body: {type: string}
+        data:
+          type: object
+          required: [type, viaje_id, evento_id, url]
+          properties:
+            type: {type: string, const: oferta_viaje}
+            viaje_id: {type: string, pattern: '^[0-9]+$'}
+            evento_id: {type: string, pattern: '^[0-9]+$'}
+            url: {type: string, format: uri}
+    Error:
+      type: object
+      required: [message]
+      properties:
+        message: {type: string}
+        errors:
+          type: object
+          additionalProperties:
+            type: array
+            items: {type: string}
+  responses:
+    NoAutenticado:
+      description: Credenciales incorrectas o sesión inexistente, revocada o vencida
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    TipoInvalido:
+      description: Se requiere Content-Type application/json.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    Validacion:
+      description: Corregir los campos indicados en errors.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    Limite:
+      description: Esperar antes de reintentar.
+      headers:
+        Retry-After:
+          description: Segundos de espera
+          schema: {type: integer}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    Conflicto:
+      description: El paso o la clave ya no coinciden con la operación.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    NoEncontrado:
+      description: Recurso inexistente o no disponible para esta cuenta.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    NoDisponible:
+      description: La disponibilidad actual no permite esta operación.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}

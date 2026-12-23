@@ -1,0 +1,72 @@
+<resources>
+    <string name="app_name">TapLink</string>
+
+    <!-- Canales y notificaciones -->
+    <string name="channel_offers_name">Ofertas de viaje</string>
+    <string name="channel_offers_desc">Alertas de nuevos viajes disponibles para aceptar</string>
+    <string name="channel_shift_name">Turno activo</string>
+    <string name="channel_shift_desc">Notificación persistente mientras compartes ubicación en turno</string>
+    <string name="notif_shift_title">Turno activo en TapLink</string>
+    <string name="notif_shift_text">Compartiendo tu posición GPS para recibir ofertas</string>
+    <string name="notif_shift_stop">Detener turno</string>
+    <string name="notif_offer_default_title">Viaje disponible</string>
+    <string name="notif_offer_default_body">Toca para revisar el recorrido y la ganancia.</string>
+    <string name="notif_test_title">Prueba de alerta TapLink</string>
+    <string name="notif_test_body">Alerta local de prueba (no es un aviso FCM del servidor).</string>
+
+    <!-- Navegación -->
+    <string name="nav_trips">Viajes</string>
+    <string name="nav_wallet">Billetera</string>
+    <string name="nav_account">Cuenta</string>
+    <string name="action_back">Volver</string>
+    <string name="action_refresh">Actualizar</string>
+    <string name="action_retry">Reintentar</string>
+    <string name="action_cancel">Cancelar</string>
+    <string name="action_close">Cerrar</string>
+    <string name="action_save">Guardar</string>
+    <string name="action_open_settings">Ajustes</string>
+
+    <!-- Acceso -->
+    <string name="login_subtitle">App móvil para repartidores aprobados</string>
+    <string name="login_email_label">Correo electrónico</string>
+    <string name="login_password_label">Contraseña</string>
+    <string name="login_submit">Ingresar</string>
+    <string name="login_server_button">Servidor</string>
+    <string name="login_server_title">Dominio HTTPS del servidor</string>
+    <string name="login_server_hint">Se añade /api/v1 automáticamente. Solo se permite HTTPS.</string>
+    <string name="login_footer_note">La creación y aprobación de cuentas se gestiona desde el panel web.</string>
+
+    <!-- Oferta / Viaje -->
+    <string name="status_online">En línea</string>
+    <string name="status_offline">Desconectado</string>
+    <string name="status_disconnect_pending">Desconexión pendiente</string>
+    <string name="action_connect">Conectarme</string>
+    <string name="action_disconnect">Desconectarme</string>
+    <string name="action_accept_trip">Aceptar viaje</string>
+    <string name="action_confirm_pickup">Confirmar recojo</string>
+    <string name="action_confirm_delivery">Confirmar entrega</string>
+    <string name="action_navigate">Navegar</string>
+    <string name="action_whatsapp">WhatsApp</string>
+    <string name="action_call">Llamar</string>
+    <string name="action_view_offer">Ver oferta</string>
+    <string name="action_silence">Silenciar</string>
+    <string name="offer_unavailable">Esta oferta ya no está disponible</string>
+    <string name="pending_sync">Pendiente de sincronizar</string>
+    <string name="distance_calculating">Calculando recorrido</string>
+    <string name="distance_unavailable">Distancia no disponible</string>
+    <string name="share_location_label">Compartir mi ubicación con este cliente</string>
+
+    <!-- Billetera -->
+    <string name="wallet_available">Saldo disponible</string>
+    <string name="wallet_today">Neto hoy</string>
+    <string name="wallet_period">Neto del período</string>
+    <string name="wallet_request_withdraw">Solicitar retiro</string>
+    <string name="wallet_credits_title">Abonos por viaje</string>
+    <string name="wallet_withdrawals_title">Retiros recientes</string>
+
+    <!-- Cuenta y diagnóstico -->
+    <string name="account_diagnostics_title">Permisos y diagnóstico</string>
+    <string name="account_logout">Cerrar sesión</string>
+    <string name="overlay_toggle_title">Mostrar acceso flotante durante el turno</string>
+    <string name="floating_bubble_cd">Abrir viajes en TapLink</string>
+</resources>
