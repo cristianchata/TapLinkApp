@@ -107,6 +107,8 @@ class MainActivity : ComponentActivity() {
     if (offerId > 0) {
       viewModel.handleOfferNotificationTap(offerId)
       intent.removeExtra(OfferAlertManager.EXTRA_OFFER_ID)
+    } else if (intent.getBooleanExtra(OfferAlertManager.EXTRA_OPEN_TRIPS, false)) {
+      OfferAlertManager.dismissActiveAlert()
     }
   }
 }
@@ -293,9 +295,13 @@ private fun TapLinkApp(viewModel: CourierViewModel) {
             ForegroundOfferAlertBanner(
               alert = uiState.activeAlert,
               onViewOffer = { viajeId ->
-                showDiagnostics = false
-                activeTab = MainTab.TRIPS
-                viewModel.handleOfferNotificationTap(viajeId)
+                if (viajeId > 0) {
+                  showDiagnostics = false
+                  activeTab = MainTab.TRIPS
+                  viewModel.handleOfferNotificationTap(viajeId)
+                } else {
+                  viewModel.dismissAlert()
+                }
               },
               onSilence = viewModel::silenceAlert,
               onDismiss = viewModel::dismissAlert,

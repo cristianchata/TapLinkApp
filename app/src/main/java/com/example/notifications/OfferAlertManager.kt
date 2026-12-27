@@ -12,26 +12,22 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
+import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
 
 data class ForegroundOfferAlert(
   val viajeId: Int,
@@ -41,18 +37,18 @@ data class ForegroundOfferAlert(
 )
 
 object OfferAlertManager {
-  const val CHANNEL_OFFERS_ID = "taplink_offers_alarm"
-  private const val LEGACY_CHANNEL_OFFERS_ID = "taplink_offers"
+  private const val TAG = "OfferAlertManager"
+  const val CHANNEL_OFFERS_ID = "taplink_offers_call"
+  private val LEGACY_CHANNEL_IDS = listOf("taplink_offers", "taplink_offers_alarm")
   const val CHANNEL_SHIFT_ID = "taplink_shift"
   const val EXTRA_OFFER_ID = "taplink_extra_offer_id"
   const val EXTRA_EVENT_ID = "taplink_extra_event_id"
   const val EXTRA_OPEN_TRIPS = "taplink_extra_open_trips"
   private const val NOTIFICATION_OFFER_BASE_ID = 4100
   private const val NOTIFICATION_TEST_ID = 4999
-  private const val ALERT_TIMEOUT_MS = 18_000L
-  internal val OFFER_VIBRATION_PATTERN = longArrayOf(0, 400, 180, 400, 180, 400)
-
-  private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+  private const val LOCAL_TEST_EVENT_ID = -1L
+  // Patrón tipo llamada entrante que se repite hasta que el repartidor interactúe.
+  internal val OFFER_VIBRATION_PATTERN = longArrayOf(0, 700, 500, 700, 1000)
 
   private val _activeAlert = MutableStateFlow<ForegroundOfferAlert?>(null)
   val activeAlert: StateFlow<ForegroundOfferAlert?> = _activeAlert.asStateFlow()
@@ -66,17 +62,19 @@ object OfferAlertManager {
   private var mediaPlayer: MediaPlayer? = null
   private var audioFocusRequest: AudioFocusRequest? = null
   private var audioManagerRef: AudioManager? = null
+  private var previousAlarmVolume: Int? = null
   private var activeVibrator: Vibrator? = null
-  private var timeoutJob: Job? = null
 
   fun createChannels(context: Context) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
     val manager = context.getSystemService(NotificationManager::class.java) ?: return
 
-    // Eliminar el canal anterior (USAGE_NOTIFICATION) para que el dispositivo adopte
-    // el nuevo canal con USAGE_ALARM sin duplicar entradas en Ajustes.
-    if (manager.getNotificationChannel(LEGACY_CHANNEL_OFFERS_ID) != null) {
-      manager.deleteNotificationChannel(LEGACY_CHANNEL_OFFERS_ID)
+    // Eliminar canales anteriores para evitar duplicados y aplicar el nuevo canal
+    // con USAGE_ALARM y patrón de vibración tipo llamada en instalaciones previas.
+    for (legacyId in LEGACY_CHANNEL_IDS) {
+      if (manager.getNotificationChannel(legacyId) != null) {
+        manager.deleteNotificationChannel(legacyId)
+      }
     }
 
     val soundUri = offerSoundUri(context)
@@ -164,12 +162,6 @@ object OfferAlertManager {
     _activeAlert.value = alert
     if (soundEnabled) playOfferToneIfAllowed(context)
     if (vibrationEnabled) vibrateIfAllowed(context)
-    timeoutJob = scope.launch {
-      delay(ALERT_TIMEOUT_MS)
-      if (_activeAlert.value?.eventoId == alert.eventoId) {
-        dismissActiveAlert()
-      }
-    }
   }
 
   fun dismissActiveAlert() {
@@ -196,6 +188,7 @@ object OfferAlertManager {
     body: String,
   ) {
     if (!hasNotificationPermission(context)) return
+    val notificationId = NOTIFICATION_OFFER_BASE_ID + (viajeId % 50)
     val intent = Intent(context, MainActivity::class.java).apply {
       flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
       putExtra(EXTRA_OPEN_TRIPS, true)
@@ -208,6 +201,18 @@ object OfferAlertManager {
       intent,
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
+    val silencePending = buildActionPendingIntent(
+      context = context,
+      action = OfferAlertActionReceiver.ACTION_SILENCE,
+      notificationId = notificationId,
+      requestCode = notificationId + 1000,
+    )
+    val dismissPending = buildActionPendingIntent(
+      context = context,
+      action = OfferAlertActionReceiver.ACTION_DISMISS,
+      notificationId = notificationId,
+      requestCode = notificationId + 2000,
+    )
     val notification = NotificationCompat.Builder(context, CHANNEL_OFFERS_ID)
       .setSmallIcon(R.mipmap.ic_launcher)
       .setContentTitle(title)
@@ -219,10 +224,16 @@ object OfferAlertManager {
       .setVibrate(OFFER_VIBRATION_PATTERN)
       .setAutoCancel(true)
       .setContentIntent(pending)
+      .setDeleteIntent(dismissPending)
+      .addAction(0, context.getString(R.string.action_silence), silencePending)
       .build()
+      .apply {
+        // Suena y vibra de forma continua tipo llamada hasta que el repartidor interactúe.
+        flags = flags or Notification.FLAG_INSISTENT
+      }
 
     // Una nueva oferta del mismo viaje reemplaza la notificación previa
-    NotificationManagerCompat.from(context).notify(NOTIFICATION_OFFER_BASE_ID + (viajeId % 50), notification)
+    NotificationManagerCompat.from(context).notify(notificationId, notification)
   }
 
   /**
@@ -233,6 +244,13 @@ object OfferAlertManager {
     soundEnabled: Boolean,
     vibrationEnabled: Boolean,
   ) {
+    stopSoundAndTimer()
+    _activeAlert.value = ForegroundOfferAlert(
+      viajeId = 0,
+      eventoId = LOCAL_TEST_EVENT_ID,
+      title = context.getString(R.string.notif_test_title),
+      body = context.getString(R.string.notif_test_body),
+    )
     if (soundEnabled) playOfferToneIfAllowed(context)
     if (vibrationEnabled) vibrateIfAllowed(context)
     if (hasNotificationPermission(context)) {
@@ -246,6 +264,18 @@ object OfferAlertManager {
         intent,
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
       )
+      val silencePending = buildActionPendingIntent(
+        context = context,
+        action = OfferAlertActionReceiver.ACTION_SILENCE,
+        notificationId = NOTIFICATION_TEST_ID,
+        requestCode = NOTIFICATION_TEST_ID + 1000,
+      )
+      val dismissPending = buildActionPendingIntent(
+        context = context,
+        action = OfferAlertActionReceiver.ACTION_DISMISS,
+        notificationId = NOTIFICATION_TEST_ID,
+        requestCode = NOTIFICATION_TEST_ID + 2000,
+      )
       val notification = NotificationCompat.Builder(context, CHANNEL_OFFERS_ID)
         .setSmallIcon(R.mipmap.ic_launcher)
         .setContentTitle(context.getString(R.string.notif_test_title))
@@ -256,9 +286,29 @@ object OfferAlertManager {
         .setSilent(true)
         .setAutoCancel(true)
         .setContentIntent(pending)
+        .setDeleteIntent(dismissPending)
+        .addAction(0, context.getString(R.string.action_silence), silencePending)
         .build()
       NotificationManagerCompat.from(context).notify(NOTIFICATION_TEST_ID, notification)
     }
+  }
+
+  private fun buildActionPendingIntent(
+    context: Context,
+    action: String,
+    notificationId: Int,
+    requestCode: Int,
+  ): PendingIntent {
+    val intent = Intent(context, OfferAlertActionReceiver::class.java).apply {
+      this.action = action
+      putExtra(OfferAlertActionReceiver.EXTRA_NOTIFICATION_ID, notificationId)
+    }
+    return PendingIntent.getBroadcast(
+      context,
+      requestCode,
+      intent,
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
   }
 
   fun hasNotificationPermission(context: Context): Boolean {
@@ -271,8 +321,6 @@ object OfferAlertManager {
   }
 
   private fun stopSoundAndTimer() {
-    timeoutJob?.cancel()
-    timeoutJob = null
     try {
       mediaPlayer?.stop()
     } catch (_: Exception) {
@@ -282,6 +330,7 @@ object OfferAlertManager {
     } catch (_: Exception) {
     }
     mediaPlayer = null
+    restoreAlarmVolumeIfAdjusted()
     abandonAudioFocus()
     try {
       activeVibrator?.cancel()
@@ -298,6 +347,35 @@ object OfferAlertManager {
       .setUsage(AudioAttributes.USAGE_ALARM)
       .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
       .build()
+
+  private fun ensureAlarmVolumeAudible(audioManager: AudioManager) {
+    try {
+      if (audioManager.isVolumeFixed) return
+      val currentVol = audioManager.getStreamVolume(AudioManager.STREAM_ALARM)
+      if (currentVol <= 0) {
+        val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_ALARM)
+        val targetVol = (maxVol * 0.7f).toInt().coerceAtLeast(1)
+        previousAlarmVolume = currentVol
+        audioManager.setStreamVolume(AudioManager.STREAM_ALARM, targetVol, 0)
+      }
+    } catch (e: Exception) {
+      Log.w(TAG, "No se pudo ajustar el volumen de alarma temporalmente", e)
+      previousAlarmVolume = null
+    }
+  }
+
+  private fun restoreAlarmVolumeIfAdjusted() {
+    val prev = previousAlarmVolume ?: return
+    val am = audioManagerRef
+    previousAlarmVolume = null
+    if (am == null) return
+    try {
+      if (!am.isVolumeFixed) {
+        am.setStreamVolume(AudioManager.STREAM_ALARM, prev, 0)
+      }
+    } catch (_: Exception) {
+    }
+  }
 
   private fun requestAlarmAudioFocus(audioManager: AudioManager, attrs: AudioAttributes) {
     audioManagerRef = audioManager
@@ -336,27 +414,37 @@ object OfferAlertManager {
   }
 
   private fun playOfferToneIfAllowed(context: Context) {
-    try {
-      val audioManager = context.getSystemService(AudioManager::class.java) ?: return
-      stopSoundAndTimer()
-      val soundUri = offerSoundUri(context)
-      val attrs = alarmAudioAttributes()
-      // Usar el flujo de alarma (USAGE_ALARM) para que suene incluso en modo silencio o vibrador.
-      requestAlarmAudioFocus(audioManager, attrs)
-      mediaPlayer = MediaPlayer().apply {
+    val audioManager = context.getSystemService(AudioManager::class.java) ?: return
+    val attrs = alarmAudioAttributes()
+    // Usar el flujo de alarma (USAGE_ALARM) y repetir en bucle tipo llamada.
+    requestAlarmAudioFocus(audioManager, attrs)
+    ensureAlarmVolumeAudible(audioManager)
+
+    if (startLoopingRawTone(context, attrs)) return
+
+    // Respaldo: tono de alarma o llamada del sistema si el archivo raw falla en este equipo.
+    val fallbackUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+      ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+    if (fallbackUri == null || !startLoopingUriTone(context, fallbackUri, attrs)) {
+      restoreAlarmVolumeIfAdjusted()
+      abandonAudioFocus()
+    }
+  }
+
+  private fun startLoopingRawTone(context: Context, attrs: AudioAttributes): Boolean {
+    return try {
+      val afd = context.resources.openRawResourceFd(R.raw.oferta_reparto) ?: return false
+      val player = MediaPlayer().apply {
         setAudioAttributes(attrs)
-        setDataSource(context, soundUri)
-        setOnCompletionListener {
-          it.release()
-          if (mediaPlayer === it) {
-            mediaPlayer = null
-            abandonAudioFocus()
-          }
-        }
-        setOnErrorListener { mp, _, _ ->
+        afd.use { setDataSource(it.fileDescriptor, it.startOffset, it.length) }
+        isLooping = true
+        setVolume(1.0f, 1.0f)
+        setOnErrorListener { mp, what, extra ->
+          Log.w(TAG, "Error en MediaPlayer raw ($what, $extra)")
           mp.release()
           if (mediaPlayer === mp) {
             mediaPlayer = null
+            restoreAlarmVolumeIfAdjusted()
             abandonAudioFocus()
           }
           true
@@ -364,8 +452,39 @@ object OfferAlertManager {
         prepare()
         start()
       }
-    } catch (_: Exception) {
-      abandonAudioFocus()
+      mediaPlayer = player
+      true
+    } catch (e: Exception) {
+      Log.w(TAG, "No se pudo reproducir oferta_reparto en bucle", e)
+      false
+    }
+  }
+
+  private fun startLoopingUriTone(context: Context, uri: Uri, attrs: AudioAttributes): Boolean {
+    return try {
+      val player = MediaPlayer().apply {
+        setAudioAttributes(attrs)
+        setDataSource(context, uri)
+        isLooping = true
+        setVolume(1.0f, 1.0f)
+        setOnErrorListener { mp, what, extra ->
+          Log.w(TAG, "Error en MediaPlayer de respaldo ($what, $extra)")
+          mp.release()
+          if (mediaPlayer === mp) {
+            mediaPlayer = null
+            restoreAlarmVolumeIfAdjusted()
+            abandonAudioFocus()
+          }
+          true
+        }
+        prepare()
+        start()
+      }
+      mediaPlayer = player
+      true
+    } catch (e: Exception) {
+      Log.w(TAG, "No se pudo reproducir el tono de respaldo", e)
+      false
     }
   }
 
@@ -380,20 +499,21 @@ object OfferAlertManager {
       if (!vibrator.hasVibrator()) return
       activeVibrator = vibrator
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        val effect = VibrationEffect.createWaveform(OFFER_VIBRATION_PATTERN, -1)
+        val effect = VibrationEffect.createWaveform(OFFER_VIBRATION_PATTERN, 0)
         val vibAttrs = VibrationAttributes.Builder()
           .setUsage(VibrationAttributes.USAGE_ALARM)
           .build()
         vibrator.vibrate(effect, vibAttrs)
       } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        val effect = VibrationEffect.createWaveform(OFFER_VIBRATION_PATTERN, -1)
+        val effect = VibrationEffect.createWaveform(OFFER_VIBRATION_PATTERN, 0)
         @Suppress("DEPRECATION")
         vibrator.vibrate(effect, alarmAudioAttributes())
       } else {
         @Suppress("DEPRECATION")
-        vibrator.vibrate(OFFER_VIBRATION_PATTERN, -1, alarmAudioAttributes())
+        vibrator.vibrate(OFFER_VIBRATION_PATTERN, 0, alarmAudioAttributes())
       }
-    } catch (_: Exception) {
+    } catch (e: Exception) {
+      Log.w(TAG, "No se pudo iniciar la vibración continua", e)
     }
   }
 }

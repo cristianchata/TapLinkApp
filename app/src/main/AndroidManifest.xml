@@ -50,7 +50,7 @@
 
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_channel_id"
-            android:value="taplink_offers_alarm" />
+            android:value="taplink_offers_call" />
 
         <activity
             android:name=".MainActivity"
@@ -74,6 +74,10 @@
         <service
             android:name=".overlay.FloatingOverlayService"
             android:enabled="true"
+            android:exported="false" />
+
+        <receiver
+            android:name=".notifications.OfferAlertActionReceiver"
             android:exported="false" />
 
         <service
