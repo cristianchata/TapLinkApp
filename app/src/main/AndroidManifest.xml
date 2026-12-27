@@ -9,6 +9,7 @@
     <!-- Alertas y vibración -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
 
     <!-- Ubicación y servicio de turno en primer plano -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
@@ -49,7 +50,7 @@
 
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_channel_id"
-            android:value="taplink_offers" />
+            android:value="taplink_offers_alarm" />
 
         <activity
             android:name=".MainActivity"

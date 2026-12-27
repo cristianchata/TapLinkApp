@@ -167,7 +167,7 @@ fun DiagnosticsScreen(
               Text("Prueba de alerta local", style = MaterialTheme.typography.titleMedium)
             }
             Text(
-              text = "Reproduce el tono de ofertas y vibración localmente (no es un aviso FCM del servidor). Respeta silencio y No molestar.",
+              text = "Reproduce el tono de ofertas y vibración usando el canal de alarma para sonar incluso en modo silencio o vibrador (no es un aviso FCM del servidor).",
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
