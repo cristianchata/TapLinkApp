@@ -577,8 +577,8 @@ class CourierViewModel(application: Application) : AndroidViewModel(application)
     }
   }
 
-  fun handleOfferNotificationTap(viajeId: Int) {
-    OfferAlertManager.dismissActiveAlert()
+  fun handleOfferNotificationTap(viajeId: Int, eventoId: Long? = null) {
+    OfferAlertManager.dismissActiveAlert(eventoId)
     _uiState.update {
       it.copy(
         navigateToTripsSignal = it.navigateToTripsSignal + 1,
@@ -991,7 +991,7 @@ class CourierViewModel(application: Application) : AndroidViewModel(application)
       soundEnabled = s.alertSoundEnabled,
       vibrationEnabled = s.alertVibrationEnabled,
     )
-    _uiState.update { it.copy(snackMessage = "Prueba local reproducida (distinta de un aviso FCM real).") }
+    _uiState.update { it.copy(snackMessage = "Prueba local iniciada. Puedes bloquear la pantalla.") }
   }
 
   fun refreshDiagnostics() {

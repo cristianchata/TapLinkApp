@@ -13,7 +13,7 @@ class OfferAlertActionReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent?) {
     when (intent?.action) {
       ACTION_SILENCE, ACTION_DISMISS -> {
-        OfferAlertManager.dismissActiveAlert()
+        OfferAlertManager.dismissActiveAlert(intent.getLongExtra(OfferAlertManager.EXTRA_EVENT_ID, 0L))
         val notificationId = intent.getIntExtra(EXTRA_NOTIFICATION_ID, -1)
         if (notificationId >= 0) {
           NotificationManagerCompat.from(context).cancel(notificationId)

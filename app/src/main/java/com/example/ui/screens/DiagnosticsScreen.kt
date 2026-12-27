@@ -57,6 +57,7 @@ import com.example.diagnostics.DeviceDiagnosticsInspector
 import com.example.diagnostics.DeviceDiagnosticsSnapshot
 import com.example.diagnostics.DiagnosticStatus
 import com.example.location.LocationTelemetry
+import com.example.notifications.OfferAlertManager
 import com.example.ui.components.StatusTag
 import com.example.ui.theme.LocalTapLinkColors
 import java.text.SimpleDateFormat
@@ -164,19 +165,19 @@ fun DiagnosticsScreen(
             Row(verticalAlignment = Alignment.CenterVertically) {
               Icon(Icons.Outlined.VolumeUp, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
               Spacer(Modifier.width(10.dp))
-              Text("Prueba de alerta local", style = MaterialTheme.typography.titleMedium)
+              Text("Alertas de viaje", style = MaterialTheme.typography.titleMedium)
             }
             Text(
-              text = "Reproduce el tono de ofertas y vibración usando el canal de alarma para sonar incluso en modo silencio o vibrador (no es un aviso FCM del servidor).",
+              text = "El aviso usa el volumen de alarmas, incluso en silencio o vibración. Dura hasta ${OfferAlertManager.ALERT_SECONDS} segundos. La prueba local permite bloquear la pantalla y no requiere FCM.",
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-              Text("Sonido en primer plano", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+              Text("Sonido de alarma", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
               Switch(checked = alertSoundEnabled, onCheckedChange = onAlertSoundToggle)
             }
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-              Text("Vibración en primer plano", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+              Text("Vibración", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
               Switch(checked = alertVibrationEnabled, onCheckedChange = onAlertVibrationToggle)
             }
             Button(
@@ -184,7 +185,7 @@ fun DiagnosticsScreen(
               shape = RoundedCornerShape(12.dp),
               modifier = Modifier.fillMaxWidth().height(48.dp).testTag("test_local_alert_button"),
             ) {
-              Text("Probar tono y vibración")
+              Text("Probar alerta local")
             }
           }
         }

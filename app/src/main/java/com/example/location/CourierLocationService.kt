@@ -204,6 +204,7 @@ class CourierLocationService : Service() {
           }
           is ApiResult.Error -> {
             if (res.isConflict || res.isUnauthorized) {
+              OfferAlertManager.clearAllOfferNotifications(applicationContext)
               LocationTelemetryHolder.update {
                 it.copy(
                   isRunning = false,

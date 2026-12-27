@@ -105,11 +105,13 @@ class MainActivity : ComponentActivity() {
     if (intent == null) return
     val offerId = intent.getIntExtra(OfferAlertManager.EXTRA_OFFER_ID, -1)
     if (offerId > 0) {
-      viewModel.handleOfferNotificationTap(offerId)
+      viewModel.handleOfferNotificationTap(offerId, intent.getLongExtra(OfferAlertManager.EXTRA_EVENT_ID, 0L))
       intent.removeExtra(OfferAlertManager.EXTRA_OFFER_ID)
     } else if (intent.getBooleanExtra(OfferAlertManager.EXTRA_OPEN_TRIPS, false)) {
-      OfferAlertManager.dismissActiveAlert()
+      OfferAlertManager.dismissActiveAlert(intent.getLongExtra(OfferAlertManager.EXTRA_EVENT_ID, 0L))
     }
+    intent.removeExtra(OfferAlertManager.EXTRA_OPEN_TRIPS)
+    intent.removeExtra(OfferAlertManager.EXTRA_EVENT_ID)
   }
 }
 

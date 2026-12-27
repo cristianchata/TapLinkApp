@@ -4,6 +4,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.location.LocationManager
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
@@ -92,23 +93,35 @@ object DeviceDiagnosticsInspector {
     if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) {
       return DiagnosticStatus.DISABLED to "Las notificaciones del sistema están bloqueadas."
     }
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-      return DiagnosticStatus.ACTIVE to "Configurado con prioridad alta."
-    }
     val nm = context.getSystemService(NotificationManager::class.java)
       ?: return DiagnosticStatus.LIMITED to "No se pudo consultar el canal."
+    val audio = context.getSystemService(AudioManager::class.java)
+    val volume = audio?.getStreamVolume(AudioManager.STREAM_ALARM)
+    val maxVolume = audio?.getStreamMaxVolume(AudioManager.STREAM_ALARM)
+    if (volume == 0) {
+      return DiagnosticStatus.LIMITED to "El volumen de alarmas está en cero. Súbelo en los ajustes de sonido."
+    }
+    if (nm.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_NONE ||
+      nm.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_PRIORITY
+    ) {
+      return DiagnosticStatus.LIMITED to "No molestar está activo. Comprueba que permita alarmas."
+    }
+    val detail = if (volume != null && maxVolume != null) {
+      "Volumen de alarmas $volume de $maxVolume."
+    } else "Volumen de alarmas desconocido."
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return DiagnosticStatus.ACTIVE to detail
     val ch = nm.getNotificationChannel(OfferAlertManager.CHANNEL_OFFERS_ID)
       ?: return DiagnosticStatus.DISABLED to "El canal de ofertas aún no fue creado."
     return when {
       ch.importance == NotificationManager.IMPORTANCE_NONE ->
         DiagnosticStatus.DISABLED to "El canal está silenciado o bloqueado."
       ch.importance < NotificationManager.IMPORTANCE_HIGH ->
-        DiagnosticStatus.LIMITED to "Importancia reducida; los avisos pueden no sonar."
+        DiagnosticStatus.LIMITED to "Importancia reducida. Revisa los ajustes del canal."
       ch.sound == null ->
         DiagnosticStatus.LIMITED to "Sonido desactivado en el canal."
       !ch.shouldVibrate() ->
         DiagnosticStatus.LIMITED to "Vibración desactivada en el canal."
-      else -> DiagnosticStatus.ACTIVE to "Importancia alta, sonido y vibración listos."
+      else -> DiagnosticStatus.ACTIVE to "Canal habilitado. $detail"
     }
   }
 

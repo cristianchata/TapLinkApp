@@ -1,0 +1,105 @@
+--- a/app/Jobs/NotificarOfertaReparto.php
++++ b/app/Jobs/NotificarOfertaReparto.php
+@@ -131,20 +131,23 @@
+         $url = route('reparto.inicio', ['oferta' => $this->viajeId]);
+         $etiqueta = ($prueba ? 'prueba-' : 'oferta-').$this->viajeId;
+ 
++        $aviso = $prueba
++            ? ['title' => 'Prueba de oferta', 'body' => 'Diagnóstico de TapLink. Esta prueba no crea un viaje.']
++            : ['title' => 'Viaje disponible', 'body' => 'Toca para revisar el recorrido y la ganancia.'];
++
++        // Android necesita recibir solo datos para ejecutar la alarma con la pantalla bloqueada.
+         return CloudMessage::new()
+-            ->withNotification($prueba
+-                ? ['title' => 'Prueba de oferta', 'body' => 'Diagnóstico de TapLink. Esta prueba no crea un viaje.']
+-                : ['title' => 'Viaje disponible', 'body' => 'Toca para revisar el recorrido y la ganancia.'])
+-            ->withData([
++            ->withData($aviso + [
+                 'type' => 'oferta_viaje',
+                 'viaje_id' => (string) $this->viajeId,
+                 'evento_id' => (string) $this->eventoId,
+                 'url' => app()->isProduction() ? Str::replaceStart('http://', 'https://', $url) : $url,
+             ])
+-            ->withAndroidConfig(['priority' => 'high', 'ttl' => '60s', 'notification' => ['channel_id' => 'taplink_offers', 'sound' => 'oferta_reparto', 'default_vibrate_timings' => true]])
++            ->withAndroidConfig(['priority' => 'high', 'ttl' => '60s'])
++            ->withWebPushConfig(['notification' => $aviso])
+             ->withApnsConfig([
+                 'headers' => ['apns-expiration' => sprintf('%d', now()->addMinute()->timestamp), 'apns-collapse-id' => $etiqueta],
+-                'payload' => ['aps' => ['sound' => 'oferta_reparto.caf']],
++                'payload' => ['aps' => ['alert' => $aviso, 'sound' => 'oferta_reparto.caf']],
+             ]);
+     }
+ }
+--- a/app/Console/Commands/DiagnosticarFcmReparto.php
++++ b/app/Console/Commands/DiagnosticarFcmReparto.php
+@@ -92,11 +92,14 @@
+ 
+                 return self::FAILURE;
+             }
++            $aviso = ['title' => 'Prueba de TapLink Reparto', 'body' => 'Las alertas llegan a este teléfono.'];
+             $mensaje = $evento
+                 ? (new NotificarOfertaReparto($evento->entidad_id, $evento->id))->mensaje(prueba: true)
+                 : CloudMessage::new()
+-                    ->withNotification(['title' => 'Prueba de TapLink Reparto', 'body' => 'Las alertas llegan a este teléfono.'])
+-                    ->withAndroidConfig(['priority' => 'high', 'ttl' => '60s', 'notification' => ['channel_id' => 'taplink_offers', 'sound' => 'default']]);
++                    ->withData(['type' => 'prueba_alerta'] + $aviso)
++                    ->withAndroidConfig(['priority' => 'high', 'ttl' => '60s'])
++                    ->withWebPushConfig(['notification' => $aviso])
++                    ->withApnsConfig(['payload' => ['aps' => ['alert' => $aviso, 'sound' => 'default']]]);
+             $respuesta = Firebase::messaging()->send($mensaje->withToken($token));
+         } catch (Throwable $error) {
+             $this->error(match (true) {
+--- a/tests/Feature/RepartoMovilTest.php
++++ b/tests/Feature/RepartoMovilTest.php
+@@ -11,6 +11,7 @@
+ use App\Services\Marketplace\GestionMercado;
+ use App\Services\Marketplace\SesionRepartoMovil;
+ use Database\Factories\CuentaMercadoFactory;
++use Illuminate\Support\Arr;
+ use Illuminate\Support\Facades\Auth;
+ use Illuminate\Support\Facades\Crypt;
+ use Illuminate\Support\Facades\DB;
+@@ -268,13 +269,14 @@
+         $cuerpo = $mensaje->jsonSerialize();
+         expect($tokens)->toBe(['libre']);
+         expect($cuerpo['data'])->toEqual([
++            'title' => 'Viaje disponible', 'body' => 'Toca para revisar el recorrido y la ganancia.',
+             'type' => 'oferta_viaje', 'viaje_id' => (string) $viaje->id,
+             'evento_id' => (string) $job->eventoId, 'url' => route('reparto.inicio', ['oferta' => $viaje->id]),
+         ]);
+-        expect($cuerpo['notification']['title'])->toBe('Viaje disponible');
+-        expect($cuerpo['android']['notification']['channel_id'])->toBe('taplink_offers');
+-        expect($cuerpo['android']['notification']['sound'])->toBe('oferta_reparto');
+-        expect($cuerpo['android']['notification']['default_vibrate_timings'])->toBeTrue();
++        expect($cuerpo)->not->toHaveKey('notification');
++        expect($cuerpo['android'])->toEqual(['priority' => 'high', 'ttl' => '60s']);
++        expect($cuerpo['webpush']['notification']['title'])->toBe('Viaje disponible');
++        expect($cuerpo['apns']['payload']['aps']['alert']['title'])->toBe('Viaje disponible');
+         expect($cuerpo['apns']['payload']['aps']['sound'])->toBe('oferta_reparto.caf');
+ 
+         return true;
+@@ -386,8 +388,9 @@
+     $envio = $mensajeria->shouldReceive('send')->once()->withArgs(function (CloudMessage $mensaje): bool {
+         $datos = $mensaje->jsonSerialize();
+         expect($datos['token'])->toBe('token-privado');
+-        expect($datos)->not->toHaveKey('data');
+-        expect($datos['android']['notification']['channel_id'])->toBe('taplink_offers');
++        expect($datos)->not->toHaveKey('notification');
++        expect($datos['data']['type'])->toBe('prueba_alerta');
++        expect($datos['android'])->toEqual(['priority' => 'high', 'ttl' => '60s']);
+ 
+         return true;
+     });
+@@ -417,9 +420,10 @@
+         $prueba = $mensaje->jsonSerialize();
+         $real = $job->mensaje()->jsonSerialize();
+         expect($prueba['token'])->toBe('destino-unico');
+-        expect($prueba['notification']['title'])->toBe('Prueba de oferta');
++        expect($prueba['data']['title'])->toBe('Prueba de oferta');
+         expect($prueba['android'])->toEqual($real['android']);
+-        expect($prueba['data'])->toEqual($real['data']);
++        expect($prueba)->not->toHaveKey('notification');
++        expect(Arr::except($prueba['data'], ['title', 'body']))->toEqual(Arr::except($real['data'], ['title', 'body']));
+ 
+         return true;
+     })->andReturn([]);

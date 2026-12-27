@@ -84,11 +84,10 @@ El servidor publica el aviso al ofrecer o volver a ofrecer un viaje. Antes de en
 
 ```json
 {
-  "notification": {
-    "title": "Viaje disponible",
-    "body": "Toca para revisar el recorrido y la ganancia."
-  },
+  "android": {"priority": "high", "ttl": "60s"},
   "data": {
+    "title": "Viaje disponible",
+    "body": "Toca para revisar el recorrido y la ganancia.",
     "type": "oferta_viaje",
     "viaje_id": "42",
     "evento_id": "187",
@@ -102,8 +101,9 @@ Todos los campos de `data` son cadenas. Procesa los siguientes casos.
 - **En primer plano.** Muestra un aviso pulsable. Evita duplicar el mismo `evento_id`. Una nueva oferta del mismo `viaje_id` puede reemplazar el aviso anterior.
 - **En segundo plano o con la app cerrada.** Maneja tanto el toque que reanuda la app como el que la inicia. Evita crear una segunda notificación si el sistema ya la presentó.
 - **Al tocar.** Validar el tipo y los identificadores decimales positivos. Navegar a **Viajes** dentro de la app y consultar `GET /viajes?oferta=42`. Buscar el ID exacto en la respuesta. Si desapareció, indicar «Esta oferta ya no está disponible». Si hay un viaje activo, mostrarlo. El campo `data.url` queda para clientes anteriores. El Bearer solo se envía al origen API configurado.
-- **Tono y vibración.** Crear el canal Android `taplink_offers` al iniciar la app, antes de registrar el token. Configurarlo con importancia alta, vibración y un sonido de oferta reconocible (por ejemplo, un tono de 15 segundos en `res/raw/oferta_reparto.ogg`). Incluir `oferta_reparto.caf` en el bundle iOS y mantenerlo por debajo de 30 segundos. La notificación recibida en segundo plano usa el sonido del sistema o canal. En primer plano presentar una alerta con **Ver oferta** y **Silenciar**. Detener sonido y vibración al atender, descartar, pasar al viaje activo o al vencer el plazo local. Deduplicar por evento y usar un solo temporizador. Respetar volumen, silencio, No molestar y preferencias. Un tono indica atención pendiente, no una reserva ni un plazo contractual. [Canales Android](https://developer.android.com/develop/ui/views/notifications/channels) · [Sonidos de notificación Apple](https://developer.apple.com/documentation/usernotifications/unnotificationsound)
-- **Segundo plano.** El mensaje incluye `notification` y `data`. En Android el sistema puede mostrarlo sin ejecutar el manejador de primer plano. Preparar el canal con su sonido desde el primer arranque y ofrecer un enlace a sus ajustes si el usuario los cambió. FCM usa prioridad alta y TTL Android de 60 segundos. La vigencia de la oferta se consulta siempre al servidor. [Recepción de FCM en Android](https://firebase.google.com/docs/cloud-messaging/android/receive)
+- **Tono y vibración en Android.** El canal `taplink_offers_call` muestra el aviso. Con la pantalla bloqueada, `OfferAlarmService` reproduce `res/raw/oferta_reparto.wav` en bucle y repite la vibración durante un máximo de 30 segundos. Se detiene al atender, silenciar, descartar o cerrar el turno. El volumen de alarmas es independiente del timbre. Comprueba el permiso de notificaciones, el canal, las preferencias de la app y las restricciones de No molestar. En iOS se conserva `aps.alert` y el sonido `oferta_reparto.caf`.
+- **Envío desde Laravel.** Para Android usa solo `data`, sin `notification` ni `android.notification`. En segundo plano esos campos pueden impedir la llamada a `onMessageReceived`. Si Android reduce la prioridad o rechaza el servicio, se publica una notificación normal. La vigencia de la oferta se consulta siempre al servidor. [Recepción de FCM en Android](https://firebase.google.com/docs/cloud-messaging/android/receive-messages)
+- **Prueba con el teléfono bloqueado.** Instala la app con Firebase configurado. En el repositorio Laravel aplica `git apply ../TapLinkApp/taplink-fcm.patch` antes de desplegar el emisor y reiniciar sus trabajadores de cola. Con el repartidor conectado, ejecuta `php artisan marketplace:fcm-reparto correo@example.com --enviar` para enviar `prueba_alerta` sin crear un viaje. Para validar la navegación, añade `--evento=187` con el ID real de una oferta de prueba nueva. Repite en vibración y silencio. Comprueba que **Silenciar** detiene ambos efectos y que, sin tocar el teléfono, cesan a los 30 segundos. La prueba local desde Cuenta comprueba el reproductor sin pasar por FCM.
 
 ### Icono flotante y diagnóstico de permisos
 
