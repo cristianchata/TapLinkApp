@@ -138,7 +138,11 @@ object OfferAlertManager {
         if (recentEvents.size > 64) recentEvents.remove(recentEvents.first())
         ForegroundOfferAlert(viajeId, eventoId, title, body)
       }
-      "prueba_alerta" -> ForegroundOfferAlert(0, LOCAL_TEST_EVENT_ID, title, body)
+      "prueba_alerta" -> {
+        // El diagnóstico puede incluir los IDs de un viaje real. No consumirlos ni interrumpir su alarma.
+        if ((current?.alert?.viajeId ?: 0) > 0) return
+        ForegroundOfferAlert(0, LOCAL_TEST_EVENT_ID, title, body)
+      }
       else -> return
     }
     val visible = isAppInForeground &&

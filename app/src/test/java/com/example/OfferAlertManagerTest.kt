@@ -210,6 +210,39 @@ class OfferAlertManagerTest {
 
   @Test
   @Config(sdk = [28, 36])
+  fun fcmDiagnosticWithEvent_doesNotConsumeOrInterruptTheRealOffer() {
+    val fcm = Robolectric.buildService(TapLinkMessagingService::class.java).create().get()
+    fun deliver(type: String, title: String) {
+      fcm.onMessageReceived(RemoteMessage(Bundle().apply {
+        putString("google.delivered_priority", "high")
+        putString("type", type)
+        putString("viaje_id", "42")
+        putString("evento_id", "197")
+        putString("title", title)
+        putString("body", "Toca para revisar el recorrido y la ganancia.")
+      }))
+    }
+
+    deliver("prueba_alerta", "Prueba de oferta")
+    val test = startAlarm()
+    val testIntent = shadowOf(shadowOf(test).lastForegroundNotification.contentIntent).savedIntent
+    assertEquals(0, testIntent.getIntExtra(OfferAlertManager.EXTRA_OFFER_ID, -1))
+
+    deliver("oferta_viaje", "Viaje disponible")
+    val real = startAlarm()
+    assertTrue(shadowOf(test).isForegroundStopped)
+    val realIntent = shadowOf(shadowOf(real).lastForegroundNotification.contentIntent).savedIntent
+    assertEquals(42, realIntent.getIntExtra(OfferAlertManager.EXTRA_OFFER_ID, -1))
+    assertEquals(197L, realIntent.getLongExtra(OfferAlertManager.EXTRA_EVENT_ID, -1))
+
+    deliver("prueba_alerta", "Prueba de oferta")
+    deliver("oferta_viaje", "Viaje disponible")
+    assertNull(shadowOf(app).nextStartedService)
+    assertFalse(shadowOf(real).isForegroundStopped)
+  }
+
+  @Test
+  @Config(sdk = [28, 36])
   fun silentMode_doesNotRaiseZeroAlarmVolumeOrSuppressVibration() {
     val audio = app.getSystemService(AudioManager::class.java)!!
     audio.ringerMode = AudioManager.RINGER_MODE_SILENT
