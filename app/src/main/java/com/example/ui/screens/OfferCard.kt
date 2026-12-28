@@ -36,6 +36,8 @@ internal fun OfferCard(oferta: OfertaDto, acceptingOfferId: Int?, onAccept: () -
   val restaurants = remember(oferta) { oferta.restaurantPickups() }
   val code = remember(oferta.id) { CourierFormatters.tripCode(oferta.id) }
   val accepting = acceptingOfferId == oferta.id
+  val count = oferta.destinosCount
+  val countNoun = if (oferta.destinosUnicos == null && count > 1) "entrega" else "destino"
   Surface(
     shape = RoundedCornerShape(20.dp),
     color = colors.surface,
@@ -56,7 +58,7 @@ internal fun OfferCard(oferta: OfertaDto, acceptingOfferId: Int?, onAccept: () -
               Icon(Icons.Outlined.LocationOn, null, Modifier.size(21.dp), tint = colors.primary)
               Spacer(Modifier.width(4.dp))
               Text(
-                countLabel(oferta.destinosCount, "destino"),
+                countLabel(count, countNoun),
                 style = MaterialTheme.typography.titleMedium,
               )
             }
@@ -165,7 +167,7 @@ private fun OfferPreview() {
         id = 129, brutoCentimos = 1500, comisionDeliveryBp = 1000,
         comisionDeliveryCentimos = 150, gananciaCentimos = 1350,
         calculandoRuta = false, origen = "La Estación", direccion = "", latitud = "", longitud = "",
-        estadoRecojo = "listo", paradasCount = 8, pasosCount = 6, recojos = 3,
+        estadoRecojo = "listo", paradasCount = 8, pasosCount = 6, recojos = 3, destinosUnicos = 2,
         puntos = listOf(pickup, pickup.copy(conAdicional = true),
           pickup.copy(nombre = "Pollería El Rincón de Cieneguilla")),
       ), null, {},

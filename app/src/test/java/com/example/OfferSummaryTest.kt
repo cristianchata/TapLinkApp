@@ -4,7 +4,9 @@ import com.example.data.model.CourierFormatters
 import com.example.data.model.OfertaDto
 import com.example.data.model.PuntoOfertaDto
 import com.example.data.model.RestaurantPickup
+import com.example.data.model.ZonaDto
 import com.example.data.model.restaurantPickups
+import com.squareup.moshi.Moshi
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Test
@@ -26,6 +28,26 @@ class OfferSummaryTest {
     assertEquals(listOf(RestaurantPickup("La Estación", 2, 1), RestaurantPickup("La Estación", 1, 0)),
       offer.restaurantPickups())
     assertEquals(3, offer.destinosCount)
+  }
+
+  @Test fun usesServerDestinationCountWithoutChangingAcceptanceOrRestaurantTotals() {
+    val adapter = Moshi.Builder().build().adapter(OfertaDto::class.java)
+    val json = adapter.toJson(offer).dropLast(1) + ""","destinos_count":1}"""
+    val parsed = requireNotNull(adapter.fromJson(json))
+    assertEquals(1, parsed.destinosCount)
+    assertEquals(8, parsed.paradasCount)
+    assertEquals(6, parsed.pasosCount)
+    assertEquals(2, parsed.restaurantPickups().size)
+  }
+
+  @Test fun legacyOffersCountOnlyDeliveriesAndNeverDeduplicateApproximateZones() {
+    val delivery = PuntoOfertaDto("entrega", zona = ZonaDto(-12.09, -76.77))
+    val legacy = offer.copy(puntos = listOf(pickup, pickup, delivery, delivery))
+    assertEquals(2, legacy.destinosCount)
+    assertEquals(2, legacy.copy(destinosUnicos = 2).destinosCount)
+    assertEquals(1, legacy.copy(destinosUnicos = 1).destinosCount)
+    assertEquals(0, legacy.copy(puntos = listOf(pickup, pickup)).destinosCount)
+    assertEquals(3, offer.copy(puntos = emptyList()).destinosCount)
   }
 
   @Test fun multipleExtrasStaySeparate() {

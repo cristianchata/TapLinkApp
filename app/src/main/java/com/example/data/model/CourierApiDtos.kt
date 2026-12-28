@@ -107,8 +107,14 @@ data class OfertaDto(
   @Json(name = "pasos_count") val pasosCount: Int,
   val recojos: Int,
   val puntos: List<PuntoOfertaDto> = emptyList(),
+  @Json(name = "destinos_count") val destinosUnicos: Int? = null,
 ) {
-  val destinosCount: Int get() = (pasosCount - recojos).coerceAtLeast(0)
+  // La zona de una oferta es aproximada. Solo el servidor conoce al destinatario y su dirección.
+  val destinosCount: Int get() = destinosUnicos ?: if (puntos.isNotEmpty()) {
+    puntos.count { it.isEntrega }
+  } else {
+    (pasosCount - recojos).coerceAtLeast(0)
+  }
   val hasAdicional: Boolean get() = puntos.any { it.conAdicional == true }
 }
 

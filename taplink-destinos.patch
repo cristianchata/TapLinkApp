@@ -1,0 +1,80 @@
+diff --git a/app/Services/Marketplace/PanelReparto.php b/app/Services/Marketplace/PanelReparto.php
+index 15a6a77..eb19ce8 100644
+--- a/app/Services/Marketplace/PanelReparto.php
++++ b/app/Services/Marketplace/PanelReparto.php
+@@ -124,6 +124,15 @@ class PanelReparto
+                     'estado_recojo' => $porPreparar?->parte->estado ?? 'listo',
+                     'paradas_count' => $viaje->paradas->count(),
+                     'pasos_count' => $pasos->count(),
++                    'destinos_count' => $viaje->paradas->where('tipo', 'entrega')
++                        ->uniqueStrict(fn (ParadaMercado $p): array => [
++                            $p->compra->cuenta_id,
++                            $p->compra->contacto['nombre'],
++                            $p->compra->contacto['telefono'] ?? null,
++                            $p->direccion,
++                            $p->latitud,
++                            $p->longitud,
++                        ])->count(),
+                     'recojos' => $pasos->filter(fn (Collection $paso): bool => $paso->first()->tipo === 'recojo')->count(),
+                     'puntos' => $pasos->map(fn (Collection $paso): array => $this->puntoDeOferta($paso->first())
+                         + ($paso->count() > 1 ? ['con_adicional' => true] : [])),
+diff --git a/tests/Feature/MarketplaceTest.php b/tests/Feature/MarketplaceTest.php
+index 5d9a09b..062af51 100644
+--- a/tests/Feature/MarketplaceTest.php
++++ b/tests/Feature/MarketplaceTest.php
+@@ -646,6 +646,7 @@ it('recupera entregas anteriores sin viaje solo para repartidores aprobados y co
+ });
+ 
+ it('agrupa clientes y paradas, restringe el seguimiento y acredita una sola ganancia por viaje', function (): void {
++    TarifaMercado::create(['zonas_reparto' => [poligonoDelMercado()]]);
+     $uno = clienteDelMercado();
+     $dos = clienteDelMercado();
+     $locales = [localDelMercado('Norte', true), localDelMercado('Este', true)];
+@@ -668,6 +669,7 @@ it('agrupa clientes y paradas, restringe el seguimiento y acredita una sola gana
+     $this->actingAs(CuentaMarketplace::findOrFail($cuenta->id), 'repartidor');
+     $this->getJson(route('reparto.inicio', ['solo_viajes' => 1]))->assertOk()
+         ->assertJsonPath('ofertas.0.recojos', 3)
++        ->assertJsonPath('ofertas.0.destinos_count', 2)
+         ->assertJsonCount(5, 'ofertas.0.puntos')
+         ->assertJsonPath('ofertas.0.puntos.*.tipo', ['recojo', 'recojo', 'recojo', 'entrega', 'entrega'])
+         ->assertJsonMissingPaths(['ofertas.0.puntos.3.direccion', 'ofertas.0.puntos.4.direccion'])
+@@ -1722,6 +1724,23 @@ it('presenta el adicional de gracia dentro de un recojo y una entrega y confirma
+         ->and(MovimientoMercado::where('concepto', 'ganancia_viaje')->count())->toBe(1);
+ });
+ 
++it('cuenta un destino para dos compras independientes del mismo cliente en la misma dirección', function (): void {
++    TarifaMercado::create(['zonas_reparto' => [poligonoDelMercado()], 'gracia_activa' => false]);
++    $cliente = clienteDelMercado();
++    deliveryPagadoDelMercado($this, $cliente, [localDelMercado('Norte', true)], '9861');
++    deliveryPagadoDelMercado($this, $cliente, [localDelMercado('Sur', true)], '9862');
++    $repartidor = CuentaMercadoFactory::new()->create(['tipo' => 'repartidor', 'conectado' => true]);
++
++    $this->actingAs(CuentaMarketplace::findOrFail($repartidor->id), 'repartidor')
++        ->getJson(route('reparto.inicio', ['solo_viajes' => 1]))->assertOk()
++        ->assertJsonCount(1, 'ofertas')
++        ->assertJsonPath('ofertas.0.recojos', 2)
++        ->assertJsonPath('ofertas.0.pasos_count', 4)
++        ->assertJsonPath('ofertas.0.paradas_count', 4)
++        ->assertJsonPath('ofertas.0.destinos_count', 1)
++        ->assertDontSee('Calle Una 100')->assertDontSee($cliente->telefono);
++});
++
+ it('mantiene los destinos separados si el cliente cambia de dirección durante la gracia', function (): void {
+     TarifaMercado::create(['zonas_reparto' => [poligonoDelMercado()], 'gracia_activa' => true]);
+     $cliente = clienteDelMercado();
+@@ -1733,6 +1752,7 @@ it('mantiene los destinos separados si el cliente cambia de dirección durante l
+     $repartidor = CuentaMercadoFactory::new()->create(['tipo' => 'repartidor', 'conectado' => true]);
+     $this->actingAs(CuentaMarketplace::findOrFail($repartidor->id), 'repartidor');
+     $this->getJson(route('reparto.inicio'))->assertOk()->assertJsonCount(4, 'ofertas.0.puntos')
++        ->assertJsonPath('ofertas.0.destinos_count', 2)
+         ->assertJsonMissingPath('ofertas.0.puntos.2.con_adicional');
+ });
+ 
+@@ -2724,6 +2744,7 @@ it('opera una entrega con adicional y retira las ganancias desde la API móvil',
+     $viajes = route('reparto.api.viajes');
+     $oferta = $this->getJson($viajes)->assertOk()->assertHeader('Cache-Control', 'no-store, private')
+         ->assertJsonPath('viaje', null)->assertJsonPath('ofertas.0.pasos_count', 2)
++        ->assertJsonPath('ofertas.0.destinos_count', 1)
+         ->assertDontSee($cliente->telefono)->assertDontSee('Pizza americana')->json('ofertas.0');
+     $viaje = $oferta['id'];
+     $this->postJson(route('reparto.api.aceptar', $viaje), [
