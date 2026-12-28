@@ -418,7 +418,7 @@ private fun AbonoRow(abono: AbonoDto) {
       ) {
         Column {
           Text(
-            text = "Viaje #${abono.viajeId}",
+            text = "Viaje #${CourierFormatters.tripCode(abono.viajeId)}",
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold,
           )

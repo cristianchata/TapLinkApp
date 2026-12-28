@@ -295,6 +295,11 @@ data class ApiErrorBody(
 object CourierFormatters {
   private val peruLocale = Locale.Builder().setLanguage("es").setRegion("PE").build()
 
+  // Referencia visual estable. Las operaciones de la API siguen usando el ID original.
+  fun tripCode(id: Int): String = java.security.MessageDigest.getInstance("SHA-256")
+    .digest("pideteya:viaje:$id".toByteArray())
+    .take(5).joinToString("") { "%02X".format(Locale.ROOT, it) }
+
   fun formatPen(centimos: Int): String {
     val soles = centimos / 100.0
     val nf = NumberFormat.getNumberInstance(peruLocale).apply {

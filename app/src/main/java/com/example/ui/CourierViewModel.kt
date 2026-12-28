@@ -565,18 +565,6 @@ class CourierViewModel(application: Application) : AndroidViewModel(application)
     }
   }
 
-  fun openOfferDetail(offerId: Int) {
-    _uiState.update {
-      it.copy(trips = it.trips.copy(selectedOfferId = offerId, noticeMessage = null))
-    }
-  }
-
-  fun closeOfferDetail() {
-    _uiState.update {
-      it.copy(trips = it.trips.copy(selectedOfferId = null))
-    }
-  }
-
   fun handleOfferNotificationTap(viajeId: Int, eventoId: Long? = null) {
     OfferAlertManager.dismissActiveAlert(eventoId)
     _uiState.update {
@@ -589,7 +577,8 @@ class CourierViewModel(application: Application) : AndroidViewModel(application)
   }
 
   fun acceptOffer(oferta: OfertaDto) {
-    if (_uiState.value.trips.acceptingOfferId != null) return
+    val trips = _uiState.value.trips
+    if (trips.acceptingOfferId != null || trips.viajeActivo != null || oferta !in trips.ofertas) return
     viewModelScope.launch {
       _uiState.update {
         it.copy(trips = it.trips.copy(acceptingOfferId = oferta.id, errorMessage = null, noticeMessage = null))
@@ -599,7 +588,7 @@ class CourierViewModel(application: Application) : AndroidViewModel(application)
           OfferAlertManager.dismissActiveAlert()
           _uiState.update {
             it.copy(
-              trips = it.trips.copy(acceptingOfferId = null, selectedOfferId = null),
+              trips = it.trips.copy(acceptingOfferId = null, selectedOfferId = null, ofertas = emptyList()),
               snackMessage = "Viaje aceptado. Revisa el primer paso.",
             )
           }

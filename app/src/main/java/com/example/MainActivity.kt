@@ -255,8 +255,6 @@ private fun TapLinkApp(viewModel: CourierViewModel) {
                       },
                       onToggleConnection = viewModel::toggleConnection,
                       onRefresh = { viewModel.loadTrips(manualDispatchReview = true) },
-                      onOpenOffer = viewModel::openOfferDetail,
-                      onCloseOffer = viewModel::closeOfferDetail,
                       onAcceptOffer = viewModel::acceptOffer,
                       onConfirmStep = viewModel::confirmCurrentStep,
                       onRetryPending = viewModel::retryPendingConfirmation,

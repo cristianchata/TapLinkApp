@@ -126,7 +126,7 @@ fun ActiveTripContent(
       ) {
         Column(modifier = Modifier.weight(1f)) {
           Text(
-            text = "Viaje en curso #${viaje.id}",
+            text = "Viaje en curso #${CourierFormatters.tripCode(viaje.id)}",
             style = MaterialTheme.typography.titleLarge,
           )
           Text(
