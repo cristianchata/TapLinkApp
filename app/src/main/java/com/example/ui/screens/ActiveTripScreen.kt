@@ -28,7 +28,6 @@ import androidx.compose.material.icons.outlined.Phone
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material.icons.outlined.Sync
-import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material3.Button
@@ -61,12 +60,11 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.PendingConfirmationEntity
+import com.example.data.model.ChecklistOrder
 import com.example.data.model.CourierFormatters
 import com.example.data.model.LineaDto
+import com.example.data.model.OrderChecklist
 import com.example.data.model.PasoDto
-import com.example.data.model.PedidoDelPasoDto
-import com.example.data.model.PickupChecklist
-import com.example.data.model.PickupOrder
 import com.example.ui.TripsUiState
 import com.example.ui.components.MapPlotPoint
 import com.example.ui.components.NoticeBanner
@@ -81,14 +79,14 @@ fun ActiveTripContent(
   trips: TripsUiState,
   isOnline: Boolean,
   onRefresh: () -> Unit,
-  onTogglePickup: (PickupOrder) -> Unit,
+  onToggleOrder: (ChecklistOrder) -> Unit,
   onConfirmStep: (viajeId: Int, steps: List<PasoDto>) -> Unit,
   onRetryPending: (PendingConfirmationEntity) -> Unit,
   onToggleShareLocation: (viajeId: Int, paradaId: Int, enable: Boolean) -> Unit,
   onDismissNotice: () -> Unit,
 ) {
   val viaje = trips.viajeActivo ?: return
-  val pickup = trips.pickup
+  val checklist = trips.checklist
   val posicionMovil = trips.posicionMovil
   val noticeMessage = trips.noticeMessage
   val isBusy = trips.confirmingParadaId != null
@@ -97,7 +95,7 @@ fun ActiveTripContent(
   var showFullRoute by remember(viaje.id) { mutableStateOf(false) }
 
   val currentStep = viaje.nextPendingStep
-  val steps = pickup?.steps ?: listOfNotNull(currentStep)
+  val steps = checklist?.steps ?: listOfNotNull(currentStep)
   val listState = rememberLazyListState()
   LaunchedEffect(viaje.id, currentStep?.id) { listState.scrollToItem(0) }
   val completedCount = viaje.paradas.count { it.isCompletada }
@@ -191,10 +189,6 @@ fun ActiveTripContent(
       }
     }
 
-    if (pickup == null) {
-      item { RouteSchematicMap(mapPoints, posicionMovil?.latitud, posicionMovil?.longitud) }
-    }
-
     // Tarjeta destacada del paso actual
     if (currentStep != null) {
       item {
@@ -219,11 +213,9 @@ fun ActiveTripContent(
               horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
               StatusTag(
-                text = when {
-                  steps.size > 1 -> "RECOJO · PASOS ${currentStep.orden}–${steps.last().orden}"
-                  currentStep.isRecojo -> "RECOJO · PASO ${currentStep.orden}"
-                  else -> "ENTREGA · PASO ${currentStep.orden}"
-                },
+                text = (if (currentStep.isRecojo) "RECOJO" else "ENTREGA") +
+                  if (steps.size > 1) " · PASOS ${currentStep.orden}–${steps.last().orden}"
+                  else " · PASO ${currentStep.orden}",
                 containerColor = if (currentStep.isRecojo) ext.pickupContainer else ext.successContainer,
                 contentColor = if (currentStep.isRecojo) ext.pickupAccent else ext.successAccent,
                 icon = if (currentStep.isRecojo) Icons.Outlined.Storefront else Icons.Outlined.LocationOn,
@@ -234,14 +226,6 @@ fun ActiveTripContent(
                   containerColor = ext.successContainer,
                   contentColor = ext.successAccent,
                   icon = Icons.Outlined.CheckCircle,
-                )
-              }
-              if (currentStep.isEntrega && currentStep.hasAdicional) {
-                StatusTag(
-                  text = "Adicional",
-                  containerColor = ext.warnContainer,
-                  contentColor = ext.warnAccent,
-                  icon = Icons.Rounded.AddCircleOutline,
                 )
               }
             }
@@ -296,27 +280,8 @@ fun ActiveTripContent(
               }
             }
 
-            // Códigos y productos: si existe `pedidos`, usar `pedidos` para no duplicar `lineas`
-            if (pickup != null) {
-              PickupSection(pickup, enabled = !isBusy && !hasPendingSync, onToggle = onTogglePickup)
-            } else if (currentStep.hasGroupedPedidos) {
-              Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                currentStep.pedidos.forEach { pedido ->
-                  PedidoGroupBlock(pedido = pedido)
-                }
-              }
-            } else {
-              if (currentStep.codigos.isNotEmpty()) {
-                CodesRow(codigos = currentStep.codigos)
-              }
-              if (currentStep.lineas.isNotEmpty()) {
-                HorizontalDivider(color = ext.subtleBorder)
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                  currentStep.lineas.forEach { linea ->
-                    LineaRow(linea = linea)
-                  }
-                }
-              }
+            if (checklist != null) {
+              OrderSection(checklist, enabled = !isBusy && !hasPendingSync, onToggle = onToggleOrder)
             }
 
             // Compartir GPS en vivo con el cliente (solo en la parada de entrega actual)
@@ -401,7 +366,7 @@ fun ActiveTripContent(
 
             if (steps.any { !it.puedeConfirmar } && !hasPendingSync) {
               Text(
-                text = if (pickup != null) "El local aún no habilitó el recojo de todos los pedidos."
+                text = if (currentStep.isRecojo) "El local aún no habilitó el recojo de todos los pedidos."
                   else "Aún no se puede confirmar este paso. Actualiza para verificar su estado.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -412,9 +377,7 @@ fun ActiveTripContent(
       }
     }
 
-    if (pickup != null) {
-      item { RouteSchematicMap(mapPoints, posicionMovil?.latitud, posicionMovil?.longitud) }
-    }
+    item { RouteSchematicMap(mapPoints, posicionMovil?.latitud, posicionMovil?.longitud) }
 
     // Desplegable con el recorrido completo
     item {
@@ -457,13 +420,15 @@ fun ActiveTripContent(
 }
 
 @Composable
-private fun PickupSection(pickup: PickupChecklist, enabled: Boolean, onToggle: (PickupOrder) -> Unit) {
+private fun OrderSection(checklist: OrderChecklist, enabled: Boolean, onToggle: (ChecklistOrder) -> Unit) {
   val ext = LocalTapLinkColors.current
-  val total = pickup.orders.size
-  val count = pickup.receivedCount
+  val pickup = checklist.isPickup
+  val tag = if (pickup) "pickup" else "delivery"
+  val total = checklist.orders.size
+  val count = checklist.checkedCount
   Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
     Text(
-      text = "Pedidos recibidos · $count de $total",
+      text = if (pickup) "Pedidos recibidos · $count de $total" else "Pedidos entregados · $count de $total",
       style = MaterialTheme.typography.titleMedium,
     )
     LinearProgressIndicator(
@@ -473,28 +438,31 @@ private fun PickupSection(pickup: PickupChecklist, enabled: Boolean, onToggle: (
     )
     if (count < total) {
       Text(
-        text = "Marca cada pedido cuando te lo entreguen.",
+        text = if (pickup) "Marca cada pedido cuando te lo entreguen."
+          else "Marca cada pedido cuando se lo entregues al cliente.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
     }
   }
-  pickup.byDestination.forEach { (destination, items) ->
+  checklist.byLocation.forEach { (location, items) ->
     HorizontalDivider(color = ext.subtleBorder)
     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
       Text(
-        text = destination.name.ifBlank { "Cliente sin identificar" },
+        text = location.name.ifBlank { if (pickup) "Cliente sin identificar" else "Restaurante sin identificar" },
         style = MaterialTheme.typography.titleMedium,
       )
-      Text(
-        text = destination.address.ifBlank { "Destino sin identificar" },
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
+      if (pickup || location.address.isNotBlank()) {
+        Text(
+          text = location.address.ifBlank { "Destino sin identificar" },
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
     }
     items.forEach { item ->
       val order = item.order
-      val checked = pickup.isReceived(item)
+      val checked = checklist.isChecked(item)
       val background = when {
         checked -> ext.successContainer
         order.adicional -> ext.warnContainer
@@ -509,7 +477,7 @@ private fun PickupSection(pickup: PickupChecklist, enabled: Boolean, onToggle: (
         Column(
           verticalArrangement = Arrangement.spacedBy(8.dp),
           modifier = Modifier
-            .testTag("pickup_order_${item.stepId}_${item.index}")
+            .testTag("${tag}_order_${item.stepId}_${item.index}")
             .toggleable(
               value = checked,
               enabled = enabled && !order.completado,
@@ -526,8 +494,7 @@ private fun PickupSection(pickup: PickupChecklist, enabled: Boolean, onToggle: (
                 color = if (order.adicional) ext.warnAccent else MaterialTheme.colorScheme.onSurface,
               )
               if (order.adicional) {
-                val parent = items.firstOrNull { it.stepId == item.stepId && !it.order.adicional }
-                parent?.order?.codigos?.firstOrNull()?.let { code ->
+                item.parentCode?.let { code ->
                   Text(
                     text = "Junto a $code",
                     style = MaterialTheme.typography.bodySmall,
@@ -538,55 +505,13 @@ private fun PickupSection(pickup: PickupChecklist, enabled: Boolean, onToggle: (
               if (order.codigos.isNotEmpty()) CodesRow(order.codigos)
             }
             if (checked) {
-              Text("Recibido", style = MaterialTheme.typography.labelMedium, color = ext.successAccent)
+              Text(if (pickup) "Recibido" else "Entregado", style = MaterialTheme.typography.labelMedium, color = ext.successAccent)
               Spacer(Modifier.width(6.dp))
             }
             Checkbox(checked = checked, onCheckedChange = null, enabled = enabled && !order.completado)
           }
-          order.lineas.forEach { LineaRow(it, received = checked) }
+          order.lineas.forEach { LineaRow(it, checked = checked) }
         }
-      }
-    }
-  }
-}
-
-@Composable
-private fun PedidoGroupBlock(pedido: PedidoDelPasoDto) {
-  val ext = LocalTapLinkColors.current
-  val bg = if (pedido.adicional) ext.warnContainer.copy(alpha = 0.45f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-  Surface(
-    shape = RoundedCornerShape(14.dp),
-    color = bg,
-    border = BorderStroke(1.dp, if (pedido.adicional) ext.warnAccent.copy(alpha = 0.3f) else ext.subtleBorder),
-    modifier = Modifier.fillMaxWidth(),
-  ) {
-    Column(
-      verticalArrangement = Arrangement.spacedBy(8.dp),
-      modifier = Modifier.padding(12.dp),
-    ) {
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-      ) {
-        Text(
-          text = if (pedido.adicional) "Pedido adicional" else "Pedido principal",
-          style = MaterialTheme.typography.labelMedium,
-          fontWeight = FontWeight.Bold,
-          color = if (pedido.adicional) ext.warnAccent else MaterialTheme.colorScheme.onSurface,
-        )
-        if (pedido.completado) {
-          StatusTag(
-            text = "Completado",
-            containerColor = ext.successContainer,
-            contentColor = ext.successAccent,
-          )
-        }
-      }
-      if (pedido.codigos.isNotEmpty()) {
-        CodesRow(codigos = pedido.codigos)
-      }
-      pedido.lineas.forEach { linea ->
-        LineaRow(linea = linea)
       }
     }
   }
@@ -617,8 +542,8 @@ private fun CodesRow(codigos: List<String>) {
 }
 
 @Composable
-private fun LineaRow(linea: LineaDto, received: Boolean = false) {
-  val decoration = if (received) TextDecoration.LineThrough else null
+private fun LineaRow(linea: LineaDto, checked: Boolean) {
+  val decoration = if (checked) TextDecoration.LineThrough else null
   Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
     Row(verticalAlignment = Alignment.Top) {
       Text(

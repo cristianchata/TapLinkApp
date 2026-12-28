@@ -18,7 +18,8 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.style.TextDecoration
 import com.example.data.model.PasoDto
-import com.example.data.model.pickupChecklist
+import com.example.data.model.ViajeActivoDto
+import com.example.data.model.orderChecklist
 import com.example.ui.TripsUiState
 import com.example.ui.screens.ActiveTripContent
 import com.example.ui.theme.TapLinkTheme
@@ -34,20 +35,25 @@ import org.robolectric.annotation.Config
 class ActiveTripScreenTest {
   @get:Rule val compose = createComposeRule()
 
-  @Test fun pickupRequiresAllOrdersAndStrikesOnlyCheckedItems() {
+  private fun showTrip(trip: ViajeActivoDto): List<List<PasoDto>> {
     val confirmed = mutableListOf<List<PasoDto>>()
     compose.setContent {
-      var pickup by remember { mutableStateOf(pickupTrip.pickupChecklist()!!) }
+      var checklist by remember { mutableStateOf(trip.orderChecklist()!!) }
       TapLinkTheme {
         ActiveTripContent(
-          trips = TripsUiState(viajeActivo = pickupTrip, pickup = pickup),
-          isOnline = true, onRefresh = {}, onTogglePickup = { pickup = pickup.toggle(it) },
+          trips = TripsUiState(viajeActivo = trip, checklist = checklist),
+          isOnline = true, onRefresh = {}, onToggleOrder = { checklist = checklist.toggle(it) },
           onConfirmStep = { _, steps -> confirmed.add(steps) }, onRetryPending = {},
           onToggleShareLocation = { _, _, _ -> }, onDismissNotice = {},
         )
       }
     }
 
+    return confirmed
+  }
+
+  @Test fun pickupRequiresAllOrdersAndStrikesOnlyCheckedItems() {
+    val confirmed = showTrip(pickupTrip)
     val button = compose.onNodeWithTag("confirm_step_button")
     val main = compose.onNodeWithTag("pickup_order_101_0")
     val extra = compose.onNodeWithTag("pickup_order_101_1")
@@ -71,5 +77,33 @@ class ActiveTripScreenTest {
     extra.performClick()
     button.performScrollTo().performClick()
     assertEquals(listOf(listOf(restaurant, secondOrder)), confirmed)
+  }
+
+  @Test fun deliveryRequiresAllRestaurantsAndTheExtraBeforeOneConfirmation() {
+    val confirmed = showTrip(deliveryTrip)
+    val button = compose.onNodeWithTag("confirm_step_button")
+    compose.onNodeWithText("Pedidos entregados · 0 de 3").assertExists()
+    compose.onNodeWithText("Pizzería").assertExists()
+    compose.onNodeWithText("La Estación").assertExists()
+    compose.onNodeWithTag("step_call_button").assertExists()
+    compose.onNodeWithTag("share_delivery_location_switch").assertExists()
+    button.assertIsNotEnabled()
+    val pizza = compose.onNodeWithTag("delivery_order_201_0")
+    val combo = compose.onNodeWithTag("delivery_order_201_1")
+    val water = compose.onNodeWithTag("delivery_order_201_2")
+    pizza.assertIsOff().performScrollTo().performClick().assertIsOn()
+    combo.performScrollTo().performClick()
+    val layouts = mutableListOf<TextLayoutResult>()
+    compose.onNodeWithText("Combo", useUnmergedTree = true)
+      .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+    assertEquals(TextDecoration.LineThrough, layouts.single().layoutInput.style.textDecoration)
+    button.assertIsNotEnabled()
+    water.assertIsOff().performScrollTo().performClick()
+    button.assertIsEnabled()
+    water.performClick()
+    button.assertIsNotEnabled()
+    water.performClick()
+    button.performScrollTo().performClick()
+    assertEquals(listOf(listOf(multiDelivery)), confirmed)
   }
 }

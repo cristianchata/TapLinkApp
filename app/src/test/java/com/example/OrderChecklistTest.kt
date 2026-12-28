@@ -7,11 +7,10 @@ import com.example.data.model.PasoDto
 import com.example.data.model.PedidoDelPasoDto
 import com.example.data.model.ViajeActivoDto
 import com.example.data.model.confirmationIds
-import com.example.data.model.pickupChecklist
+import com.example.data.model.orderChecklist
 import com.example.ui.TripsUiState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -42,13 +41,13 @@ internal val pickupTrip = ViajeActivoDto(
   paradas = listOf(restaurant, secondOrder, home, office),
 )
 
-class PickupChecklistTest {
+class OrderChecklistTest {
   @Test fun keepsOriginalAndExtraTogetherWithoutDuplicatingFlatLines() {
-    val pickup = pickupTrip.pickupChecklist()!!
-    assertEquals(listOf("Casa 1", "Oficina 2"), pickup.byDestination.keys.map { it.address })
-    assertEquals(listOf(mainOrder, extraOrder), pickup.byDestination.values.first().map { it.order })
-    assertEquals(listOf("Combo", "Agua", "Pizza"), pickup.orders.flatMap { it.order.lineas }.map { it.nombreProducto })
-    assertEquals(0, pickup.receivedCount)
+    val checklist = pickupTrip.orderChecklist()!!
+    assertEquals(listOf("Casa 1", "Oficina 2"), checklist.byLocation.keys.map { it.address })
+    assertEquals(listOf(mainOrder, extraOrder), checklist.byLocation.values.first().map { it.order })
+    assertEquals(listOf("Combo", "Agua", "Pizza"), checklist.orders.flatMap { it.order.lineas }.map { it.nombreProducto })
+    assertEquals(0, checklist.checkedCount)
   }
 
   @Test fun groupsByContactAndExactDestinationWithoutChangingApiSequence() {
@@ -56,30 +55,30 @@ class PickupChecklistTest {
     val another = home.copy(id = 203, codigos = third.codigos)
     val steps = listOf(restaurant.copy(pedidos = listOf(extraOrder, mainOrder)), secondOrder, third)
     val trip = pickupTrip.copy(paradas = steps + listOf(home, office.copy(direccion = home.direccion, telefono = "900000002"), another))
-    val pickup = trip.pickupChecklist()!!
-    assertEquals(2, pickup.byDestination.size)
-    assertEquals(listOf("M-A", "M-X", "M-C"), pickup.byDestination.values.first().flatMap { it.order.codigos })
-    assertEquals(steps, pickup.steps)
+    val checklist = trip.orderChecklist()!!
+    assertEquals(2, checklist.byLocation.size)
+    assertEquals(listOf("M-A", "M-X", "M-C"), checklist.byLocation.values.first().flatMap { it.order.codigos })
+    assertEquals(steps, checklist.steps)
   }
 
   @Test fun stopsAtAnotherBranchOrDeliveryAndNeverMergesUnknownDestinations() {
     for (other in listOf(secondOrder.copy(direccion = "Otro local"), secondOrder.copy(latitud = "-12.2"), home)) {
       val trip = pickupTrip.copy(paradas = listOf(restaurant, other, secondOrder))
-      assertEquals(listOf(restaurant), trip.pickupChecklist()!!.steps)
+      assertEquals(listOf(restaurant), trip.orderChecklist()!!.steps)
     }
     val ambiguous = pickupTrip.copy(paradas = listOf(restaurant, secondOrder, home, office.copy(codigos = home.codigos)))
-    assertEquals(listOf(101, 102), ambiguous.pickupChecklist()!!.byDestination.keys.map { it.unmatchedStepId })
+    assertEquals(listOf(101, 102), ambiguous.orderChecklist()!!.byLocation.keys.map { it.unmatchedStepId })
   }
 
   @Test fun allOrdersRequiredEvenIfReadyAndServerCanBlockAnyStep() {
     var state = TripsUiState(viajeActivo = pickupTrip)
-    val pickup = state.pickup!!
-    pickup.orders.forEach {
+    val checklist = state.checklist!!
+    checklist.orders.forEach {
       assertTrue(state.confirmableSteps().isEmpty())
-      state = state.copy(pickup = state.pickup!!.toggle(it))
+      state = state.copy(checklist = state.checklist!!.toggle(it))
     }
     assertEquals(listOf(listOf(101, 104), listOf(102)), state.confirmableSteps().map { it.confirmationIds })
-    assertFalse(state.pickup.toggle(pickup.orders[1]).canConfirm)
+    assertFalse(state.checklist.toggle(checklist.orders[1]).canConfirm)
     val blocked = pickupTrip.copy(paradas = listOf(restaurant, secondOrder.copy(puedeConfirmar = false), home, office))
     assertTrue(state.withTrip(blocked).confirmableSteps().isEmpty())
     assertTrue(state.copy(confirmingParadaId = 101).confirmableSteps().isEmpty())
@@ -89,26 +88,26 @@ class PickupChecklistTest {
 
   @Test fun completedOrderIsLockedAndOnlyPendingIdsAreConfirmed() {
     val partial = restaurant.copy(id = 104, incluidas = listOf(104), pedidos = listOf(mainOrder.copy(completado = true), extraOrder))
-    val pickup = pickupTrip.copy(paradas = listOf(partial, home)).pickupChecklist()!!
-    assertEquals(1, pickup.receivedCount)
-    assertEquals(pickup, pickup.toggle(pickup.orders.first()))
-    val done = pickup.toggle(pickup.orders.last())
+    val checklist = pickupTrip.copy(paradas = listOf(partial, home)).orderChecklist()!!
+    assertEquals(1, checklist.checkedCount)
+    assertEquals(checklist, checklist.toggle(checklist.orders.first()))
+    val done = checklist.toggle(checklist.orders.last())
     assertTrue(done.canConfirm)
     assertEquals(listOf(104), done.steps.single().confirmationIds)
   }
 
   @Test fun refreshPreservesOnlyUnchangedOrdersInThisTrip() {
-    val pickup = pickupTrip.pickupChecklist()!!
-    val state = TripsUiState(viajeActivo = pickupTrip, pickup = pickup.copy(received = pickup.orders.toSet()))
-    assertEquals(3, state.withTrip(pickupTrip.copy(gananciaCentimos = 900)).pickup!!.receivedCount)
-    assertEquals(0, state.withTrip(pickupTrip.copy(id = 43)).pickup!!.receivedCount)
+    val checklist = pickupTrip.orderChecklist()!!
+    val state = TripsUiState(viajeActivo = pickupTrip, checklist = checklist.copy(checked = checklist.orders.toSet()))
+    assertEquals(3, state.withTrip(pickupTrip.copy(gananciaCentimos = 900)).checklist!!.checkedCount)
+    assertEquals(0, state.withTrip(pickupTrip.copy(id = 43)).checklist!!.checkedCount)
     val changed = pickupTrip.copy(paradas = listOf(restaurant, secondOrder.copy(lineas = emptyList()), home, office))
-    assertEquals(2, state.withTrip(changed).pickup!!.receivedCount)
+    assertEquals(2, state.withTrip(changed).checklist!!.checkedCount)
     val partial = state.afterConfirmation(restaurant)
     assertEquals(listOf(secondOrder), partial.confirmableSteps())
     val delivery = state.withTrip(pickupTrip.copy(paradas = listOf(home, office)))
-    assertNull(delivery.pickup)
-    assertEquals(listOf(home), delivery.confirmableSteps())
+    assertEquals(0, delivery.checklist!!.checkedCount)
+    assertTrue(delivery.confirmableSteps().isEmpty())
   }
 
   @Test fun arrivingExtraRequiresAnotherCheckWithoutLosingTheMainOrder() {
@@ -116,22 +115,24 @@ class PickupChecklistTest {
       incluidas = listOf(101), codigos = mainOrder.codigos, lineas = mainOrder.lineas, pedidos = emptyList(),
     )
     val trip = pickupTrip.copy(paradas = listOf(original, home.copy(codigos = original.codigos)))
-    val pickup = trip.pickupChecklist()!!
-    val checked = TripsUiState(viajeActivo = trip, pickup = pickup.toggle(pickup.orders.single()))
+    val checklist = trip.orderChecklist()!!
+    val checked = TripsUiState(viajeActivo = trip, checklist = checklist.toggle(checklist.orders.single()))
     assertEquals(listOf(original), checked.confirmableSteps())
     val updated = checked.withTrip(trip.copy(paradas = listOf(restaurant, home)))
-    assertEquals(1, updated.pickup!!.receivedCount)
+    assertEquals(1, updated.checklist!!.checkedCount)
     assertTrue(updated.confirmableSteps().isEmpty())
   }
 
   @Test fun interruptedPickupDoesNotResendAcceptedSteps() {
-    val pickup = pickupTrip.pickupChecklist()!!
-    val checked = TripsUiState(viajeActivo = pickupTrip, pickup = pickup.copy(received = pickup.orders.toSet()))
+    val checklist = pickupTrip.orderChecklist()!!
+    val checked = TripsUiState(viajeActivo = pickupTrip, checklist = checklist.copy(checked = checklist.orders.toSet()))
     val pending = PendingConfirmationEntity("1:42:102", 1, 42, 102, "102", 0)
     val interrupted = checked.afterConfirmation(restaurant).copy(pendingConfirmations = listOf(pending))
     assertEquals(secondOrder, interrupted.viajeActivo!!.nextPendingStep)
     assertTrue(interrupted.confirmableSteps().isEmpty())
     assertEquals(listOf(102), pending.incluidasList())
-    assertEquals(listOf(home), interrupted.afterConfirmation(secondOrder).confirmableSteps())
+    val delivery = interrupted.afterConfirmation(secondOrder)
+    assertEquals(listOf(home), delivery.checklist!!.steps)
+    assertTrue(delivery.confirmableSteps().isEmpty())
   }
 }

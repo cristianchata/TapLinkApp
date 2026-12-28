@@ -8,15 +8,15 @@ import com.example.TapLinkApplication
 import com.example.data.local.PendingConfirmationEntity
 import com.example.data.local.PendingWithdrawalEntity
 import com.example.data.model.BilleteraResponse
+import com.example.data.model.ChecklistOrder
 import com.example.data.model.OfertaDto
+import com.example.data.model.OrderChecklist
 import com.example.data.model.PasoDto
-import com.example.data.model.PickupChecklist
-import com.example.data.model.PickupOrder
 import com.example.data.model.PosicionDto
 import com.example.data.model.RepartidorDto
 import com.example.data.model.ViajeActivoDto
 import com.example.data.model.confirmationIds
-import com.example.data.model.pickupChecklist
+import com.example.data.model.orderChecklist
 import com.example.data.network.ApiResult
 import com.example.data.network.ApiUrlNormalizer
 import com.example.data.storage.AppPreferences
@@ -57,7 +57,7 @@ data class TripsUiState(
   val isLoading: Boolean = false,
   val isRefreshingManual: Boolean = false,
   val viajeActivo: ViajeActivoDto? = null,
-  val pickup: PickupChecklist? = viajeActivo?.pickupChecklist(),
+  val checklist: OrderChecklist? = viajeActivo?.orderChecklist(),
   val ofertas: List<OfertaDto> = emptyList(),
   val posicionMovil: PosicionDto? = null,
   val errorMessage: String? = null,
@@ -69,8 +69,8 @@ data class TripsUiState(
   val pendingConfirmations: List<PendingConfirmationEntity> = emptyList(),
 ) {
   fun withTrip(trip: ViajeActivoDto?): TripsUiState {
-    val received = if (trip?.id == viajeActivo?.id) pickup?.received.orEmpty() else emptySet()
-    return copy(viajeActivo = trip, pickup = trip?.pickupChecklist(received))
+    val previous = checklist.takeIf { trip?.id == viajeActivo?.id }
+    return copy(viajeActivo = trip, checklist = trip?.orderChecklist(previous))
   }
 
   fun afterConfirmation(step: PasoDto): TripsUiState {
@@ -84,9 +84,7 @@ data class TripsUiState(
   fun confirmableSteps(): List<PasoDto> {
     val trip = viajeActivo ?: return emptyList()
     val current = trip.nextPendingStep ?: return emptyList()
-    val steps = if (current.isRecojo) {
-      pickup?.takeIf { it.canConfirm }?.steps ?: return emptyList()
-    } else listOf(current)
+    val steps = checklist?.takeIf { it.canConfirm }?.steps ?: return emptyList()
     val pendingSync = pendingConfirmations.any { pending ->
       pending.viajeId == trip.id && steps.any { it.id == pending.paradaId }
     }
@@ -654,15 +652,15 @@ class CourierViewModel(application: Application) : AndroidViewModel(application)
     }
   }
 
-  fun togglePickupOrder(order: PickupOrder) {
+  fun toggleOrder(order: ChecklistOrder) {
     _uiState.update { state ->
       val trips = state.trips
-      val pickup = trips.pickup ?: return@update state
+      val checklist = trips.checklist ?: return@update state
       val pending = trips.pendingConfirmations.any {
         it.viajeId == trips.viajeActivo?.id && it.paradaId == order.stepId
       }
       if (trips.confirmingParadaId != null || pending) return@update state
-      state.copy(trips = trips.copy(pickup = pickup.toggle(order)))
+      state.copy(trips = trips.copy(checklist = checklist.toggle(order)))
     }
   }
 
@@ -738,7 +736,7 @@ class CourierViewModel(application: Application) : AndroidViewModel(application)
             finished -> "¡Viaje completado! Billetera actualizada."
             retry != null -> "Confirmación pendiente sincronizada."
             steps.first().isRecojo -> "Recojo confirmado."
-            else -> "Paso confirmado."
+            else -> "Entrega confirmada."
           },
         )
       }

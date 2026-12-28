@@ -39,9 +39,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.PendingConfirmationEntity
+import com.example.data.model.ChecklistOrder
 import com.example.data.model.OfertaDto
 import com.example.data.model.PasoDto
-import com.example.data.model.PickupOrder
 import com.example.ui.ConnectionUiStatus
 import com.example.ui.TripsUiState
 import com.example.ui.components.ConnectionStatusPill
@@ -60,7 +60,7 @@ fun TripsScreen(
   onToggleConnection: (Boolean) -> Unit,
   onRefresh: () -> Unit,
   onAcceptOffer: (OfertaDto) -> Unit,
-  onTogglePickup: (PickupOrder) -> Unit,
+  onToggleOrder: (ChecklistOrder) -> Unit,
   onConfirmStep: (Int, List<PasoDto>) -> Unit,
   onRetryPending: (PendingConfirmationEntity) -> Unit,
   onToggleShareLocation: (Int, Int, Boolean) -> Unit,
@@ -79,7 +79,7 @@ fun TripsScreen(
         trips = tripsState,
         isOnline = connectionStatus == ConnectionUiStatus.ONLINE,
         onRefresh = onRefresh,
-        onTogglePickup = onTogglePickup,
+        onToggleOrder = onToggleOrder,
         onConfirmStep = onConfirmStep,
         onRetryPending = onRetryPending,
         onToggleShareLocation = onToggleShareLocation,
