@@ -40,6 +40,8 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.PendingConfirmationEntity
 import com.example.data.model.OfertaDto
+import com.example.data.model.PasoDto
+import com.example.data.model.PickupOrder
 import com.example.ui.ConnectionUiStatus
 import com.example.ui.TripsUiState
 import com.example.ui.components.ConnectionStatusPill
@@ -58,7 +60,8 @@ fun TripsScreen(
   onToggleConnection: (Boolean) -> Unit,
   onRefresh: () -> Unit,
   onAcceptOffer: (OfertaDto) -> Unit,
-  onConfirmStep: (Int, Int, List<Int>) -> Unit,
+  onTogglePickup: (PickupOrder) -> Unit,
+  onConfirmStep: (Int, List<PasoDto>) -> Unit,
   onRetryPending: (PendingConfirmationEntity) -> Unit,
   onToggleShareLocation: (Int, Int, Boolean) -> Unit,
   onDismissNotice: () -> Unit,
@@ -73,14 +76,10 @@ fun TripsScreen(
         onOpenDiagnostics = onOpenDiagnostics,
       )
       ActiveTripContent(
-        viaje = activeTrip,
-        posicionMovil = tripsState.posicionMovil,
-        confirmingParadaId = tripsState.confirmingParadaId,
-        sharingParadaId = tripsState.sharingParadaId,
+        trips = tripsState,
         isOnline = connectionStatus == ConnectionUiStatus.ONLINE,
-        pendingConfirmations = tripsState.pendingConfirmations,
-        noticeMessage = tripsState.noticeMessage,
         onRefresh = onRefresh,
+        onTogglePickup = onTogglePickup,
         onConfirmStep = onConfirmStep,
         onRetryPending = onRetryPending,
         onToggleShareLocation = onToggleShareLocation,

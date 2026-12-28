@@ -9,9 +9,14 @@ import com.example.data.local.PendingConfirmationEntity
 import com.example.data.local.PendingWithdrawalEntity
 import com.example.data.model.BilleteraResponse
 import com.example.data.model.OfertaDto
+import com.example.data.model.PasoDto
+import com.example.data.model.PickupChecklist
+import com.example.data.model.PickupOrder
 import com.example.data.model.PosicionDto
 import com.example.data.model.RepartidorDto
 import com.example.data.model.ViajeActivoDto
+import com.example.data.model.confirmationIds
+import com.example.data.model.pickupChecklist
 import com.example.data.network.ApiResult
 import com.example.data.network.ApiUrlNormalizer
 import com.example.data.storage.AppPreferences
@@ -52,6 +57,7 @@ data class TripsUiState(
   val isLoading: Boolean = false,
   val isRefreshingManual: Boolean = false,
   val viajeActivo: ViajeActivoDto? = null,
+  val pickup: PickupChecklist? = viajeActivo?.pickupChecklist(),
   val ofertas: List<OfertaDto> = emptyList(),
   val posicionMovil: PosicionDto? = null,
   val errorMessage: String? = null,
@@ -61,7 +67,32 @@ data class TripsUiState(
   val sharingParadaId: Int? = null,
   val selectedOfferId: Int? = null,
   val pendingConfirmations: List<PendingConfirmationEntity> = emptyList(),
-)
+) {
+  fun withTrip(trip: ViajeActivoDto?): TripsUiState {
+    val received = if (trip?.id == viajeActivo?.id) pickup?.received.orEmpty() else emptySet()
+    return copy(viajeActivo = trip, pickup = trip?.pickupChecklist(received))
+  }
+
+  fun afterConfirmation(step: PasoDto): TripsUiState {
+    val trip = viajeActivo ?: return this
+    val updated = trip.paradas.map {
+      if (it.id == step.id) it.copy(estado = "completada", incluidas = emptyList()) else it
+    }
+    return withTrip(trip.copy(paradas = updated))
+  }
+
+  fun confirmableSteps(): List<PasoDto> {
+    val trip = viajeActivo ?: return emptyList()
+    val current = trip.nextPendingStep ?: return emptyList()
+    val steps = if (current.isRecojo) {
+      pickup?.takeIf { it.canConfirm }?.steps ?: return emptyList()
+    } else listOf(current)
+    val pendingSync = pendingConfirmations.any { pending ->
+      pending.viajeId == trip.id && steps.any { it.id == pending.paradaId }
+    }
+    return if (confirmingParadaId == null && current.puedeConfirmar && !pendingSync) steps else emptyList()
+  }
+}
 
 data class WalletUiState(
   val isLoading: Boolean = false,
@@ -107,6 +138,7 @@ class CourierViewModel(application: Application) : AndroidViewModel(application)
   val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
 
   private var pollingJob: Job? = null
+  private var confirmationRevision = 0L
   private var deliveryShareJob: Job? = null
   private var accountObserversJob: Job? = null
   private var isScreenVisible = false
@@ -435,6 +467,8 @@ class CourierViewModel(application: Application) : AndroidViewModel(application)
     manualDispatchReview: Boolean = false,
   ) {
     if (_uiState.value.authState !is AuthState.Authenticated) return
+    if (_uiState.value.trips.confirmingParadaId != null) return
+    val revision = confirmationRevision
     viewModelScope.launch {
       if (!silent) {
         _uiState.update {
@@ -470,7 +504,10 @@ class CourierViewModel(application: Application) : AndroidViewModel(application)
         }
       }
 
-      when (val res = repo.getTrips(ofertaPrioritariaId)) {
+      val res = repo.getTrips(ofertaPrioritariaId)
+      // Una respuesta iniciada antes del recojo no debe restaurar pasos ya aceptados.
+      if (revision != confirmationRevision) return@launch
+      when (res) {
         is ApiResult.Success -> {
           val panel = res.data
           var priorityNotice = noticeFromReview
@@ -495,10 +532,9 @@ class CourierViewModel(application: Application) : AndroidViewModel(application)
           }
           _uiState.update { state ->
             state.copy(
-              trips = state.trips.copy(
+              trips = state.trips.withTrip(panel.viaje).copy(
                 isLoading = false,
                 isRefreshingManual = false,
-                viajeActivo = panel.viaje,
                 ofertas = panel.ofertas,
                 posicionMovil = panel.posicionMovil,
                 errorMessage = null,
@@ -618,89 +654,96 @@ class CourierViewModel(application: Application) : AndroidViewModel(application)
     }
   }
 
-  fun confirmCurrentStep(viajeId: Int, paradaId: Int, incluidas: List<Int>) {
+  fun togglePickupOrder(order: PickupOrder) {
+    _uiState.update { state ->
+      val trips = state.trips
+      val pickup = trips.pickup ?: return@update state
+      val pending = trips.pendingConfirmations.any {
+        it.viajeId == trips.viajeActivo?.id && it.paradaId == order.stepId
+      }
+      if (trips.confirmingParadaId != null || pending) return@update state
+      state.copy(trips = trips.copy(pickup = pickup.toggle(order)))
+    }
+  }
+
+  fun confirmCurrentStep(viajeId: Int, steps: List<PasoDto>) {
+    val state = _uiState.value
+    val trip = state.trips.viajeActivo ?: return
+    if (trip.id != viajeId || steps.isEmpty() || steps != state.trips.confirmableSteps()) return
+    confirmSteps(trip, steps)
+  }
+
+  fun retryPendingConfirmation(entity: PendingConfirmationEntity) {
+    val state = _uiState.value
+    val auth = state.authState as? AuthState.Authenticated ?: return
+    val trip = state.trips.viajeActivo ?: return
+    val step = trip.nextPendingStep ?: return
+    if (entity.accountId != auth.repartidor.id || entity.viajeId != trip.id ||
+      entity.paradaId != step.id || entity !in state.trips.pendingConfirmations) return
+    confirmSteps(trip, listOf(step), entity)
+  }
+
+  private fun confirmSteps(trip: ViajeActivoDto, steps: List<PasoDto>, retry: PendingConfirmationEntity? = null) {
     val auth = _uiState.value.authState as? AuthState.Authenticated ?: return
     if (_uiState.value.trips.confirmingParadaId != null) return
-    if (incluidas.isEmpty()) return
-
+    confirmationRevision++
     viewModelScope.launch {
       _uiState.update {
-        it.copy(trips = it.trips.copy(confirmingParadaId = paradaId, noticeMessage = null))
+        it.copy(trips = it.trips.copy(
+          confirmingParadaId = steps.first().id, noticeMessage = null,
+          isLoading = false, isRefreshingManual = false,
+        ))
       }
-      val wasLastStep = (_uiState.value.trips.viajeActivo?.paradas?.count { it.isPendiente } ?: 0) <= 1
-      when (val res = repo.confirmStep(auth.repartidor.id, viajeId, paradaId, incluidas)) {
-        is ApiResult.Success -> {
-          if (_uiState.value.trips.sharingParadaId == paradaId) {
-            stopDeliverySharingInternal(callApi = false)
-          }
-          _uiState.update {
-            it.copy(
-              trips = it.trips.copy(confirmingParadaId = null),
-              snackMessage = if (wasLastStep) "¡Viaje completado! Billetera actualizada." else "Paso confirmado.",
-            )
-          }
-          loadTrips(silent = false)
-          if (wasLastStep) {
-            loadWallet(silent = true)
-          }
+      // Una confirmación por paso de la API, siempre en orden. Solo se encola el
+      // paso en curso para no adelantar los siguientes si la conexión se corta.
+      for (step in steps) {
+        val current = _uiState.value
+        if ((current.authState as? AuthState.Authenticated)?.repartidor?.id != auth.repartidor.id ||
+          current.trips.viajeActivo?.id != trip.id) return@launch
+        val result = if (retry != null) {
+          repo.retryPendingConfirmation(retry)
+        } else {
+          repo.confirmStep(auth.repartidor.id, trip.id, step.id, step.confirmationIds)
         }
-        is ApiResult.Error -> {
-          if (res.isUnauthorized) {
+        if (_uiState.value.trips.viajeActivo?.id != trip.id) return@launch
+        if (result is ApiResult.Error) {
+          if (result.isUnauthorized) {
             handleSessionExpired()
             return@launch
           }
           val msg = when {
-            res.isConflict -> "El recorrido cambió. Revisa el paso actualizado antes de confirmar."
-            res.isNetworkError -> "Pendiente de sincronizar. Reintentaremos con los mismos IDs."
-            else -> res.summaryMessage()
+            result.isConflict -> "El recorrido cambió. Revisa el paso actualizado antes de confirmar."
+            result.isNetworkError -> "Pendiente de sincronizar. Reintenta cuando tengas conexión."
+            else -> result.summaryMessage()
           }
           _uiState.update {
-            it.copy(
-              trips = it.trips.copy(
-                confirmingParadaId = null,
-                noticeMessage = msg,
-              ),
-            )
+            it.copy(trips = it.trips.copy(confirmingParadaId = null, noticeMessage = msg), snackMessage = msg)
           }
-          if (res.isConflict || res.isNotFound) {
-            loadTrips(silent = false)
-          }
+          if (result.isConflict || result.isNotFound) loadTrips(silent = false)
+          return@launch
+        }
+        if (_uiState.value.trips.sharingParadaId == step.id) {
+          stopDeliverySharingInternal(callApi = false)
+        }
+        // Conservar los pasos ya aceptados aunque falle la siguiente petición.
+        _uiState.update { state ->
+          state.copy(trips = state.trips.afterConfirmation(step))
         }
       }
-    }
-  }
-
-  fun retryPendingConfirmation(entity: PendingConfirmationEntity) {
-    if (_uiState.value.trips.confirmingParadaId != null) return
-    viewModelScope.launch {
-      _uiState.update { it.copy(trips = it.trips.copy(confirmingParadaId = entity.paradaId)) }
-      when (val res = repo.retryPendingConfirmation(entity)) {
-        is ApiResult.Success -> {
-          _uiState.update {
-            it.copy(
-              trips = it.trips.copy(confirmingParadaId = null),
-              snackMessage = "Confirmación pendiente sincronizada.",
-            )
-          }
-          loadTrips(silent = false)
-          loadWallet(silent = true)
-        }
-        is ApiResult.Error -> {
-          if (res.isUnauthorized) {
-            handleSessionExpired()
-            return@launch
-          }
-          _uiState.update {
-            it.copy(
-              trips = it.trips.copy(
-                confirmingParadaId = null,
-                noticeMessage = res.summaryMessage(),
-              ),
-            )
-          }
-          if (res.isConflict || res.isNotFound) loadTrips(silent = false)
-        }
+      val finished = _uiState.value.trips.viajeActivo?.nextPendingStep == null
+      _uiState.update {
+        it.copy(
+          trips = it.trips.copy(confirmingParadaId = null),
+          snackMessage = when {
+            finished -> "¡Viaje completado! Billetera actualizada."
+            retry != null -> "Confirmación pendiente sincronizada."
+            steps.first().isRecojo -> "Recojo confirmado."
+            else -> "Paso confirmado."
+          },
+        )
       }
+      loadTrips(silent = false)
+      if (finished) loadWallet(silent = true)
     }
   }
 
