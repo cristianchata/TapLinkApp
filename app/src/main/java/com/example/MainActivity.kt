@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.DeliveryDining
@@ -55,6 +56,7 @@ import com.example.ui.components.ForegroundOfferAlertBanner
 import com.example.ui.screens.AccountScreen
 import com.example.ui.screens.DiagnosticsScreen
 import com.example.ui.screens.LoginScreen
+import com.example.ui.screens.SubstitutionScreen
 import com.example.ui.screens.TripsScreen
 import com.example.ui.screens.WalletScreen
 import com.example.ui.theme.TapLinkTheme
@@ -161,6 +163,21 @@ private fun TapLinkApp(viewModel: CourierViewModel) {
     }
 
     is AuthState.Authenticated -> {
+      val trip = uiState.trips.viajeActivo
+      val tripScroll = rememberSaveable(trip?.id, trip?.nextPendingStep?.id, saver = LazyListState.Saver) {
+        LazyListState()
+      }
+      uiState.trips.substitution?.let { session ->
+        SubstitutionScreen(
+          state = session,
+          onEdit = viewModel::editSubstitutions,
+          onQuote = viewModel::quoteSubstitutions,
+          onConfirm = viewModel::confirmSubstitutions,
+          onRetry = viewModel::retrySubstitutions,
+          onClose = viewModel::closeSubstitutions,
+        )
+        return
+      }
       BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 600.dp
 
@@ -245,6 +262,7 @@ private fun TapLinkApp(viewModel: CourierViewModel) {
                 } else {
                   when (activeTab) {
                     MainTab.TRIPS -> TripsScreen(
+                      tripScroll = tripScroll,
                       courierName = auth.repartidor.name,
                       connectionStatus = uiState.connectionStatus,
                       isTogglingConnection = uiState.isTogglingConnection,
@@ -258,9 +276,7 @@ private fun TapLinkApp(viewModel: CourierViewModel) {
                       onAcceptOffer = viewModel::acceptOffer,
                       onToggleOrder = viewModel::toggleOrder,
                       onSubstitute = viewModel::openSubstitutions,
-                      onQuoteSubstitutions = viewModel::quoteSubstitutions,
-                      onConfirmSubstitutions = viewModel::confirmSubstitutions,
-                      onCloseSubstitutions = viewModel::closeSubstitutions,
+                      onConfirmEarlier = viewModel::confirmEarlierPickups,
                       onConfirmStep = viewModel::confirmCurrentStep,
                       onRetryPending = viewModel::retryPendingConfirmation,
                       onToggleShareLocation = viewModel::toggleShareDeliveryLocation,

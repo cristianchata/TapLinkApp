@@ -9,27 +9,33 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Chat
+import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MyLocation
 import androidx.compose.material.icons.outlined.Navigation
 import androidx.compose.material.icons.outlined.Phone
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Storefront
+import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -44,7 +50,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,7 +71,6 @@ import com.example.data.model.LineaDto
 import com.example.data.model.OrderChecklist
 import com.example.data.model.PasoDto
 import com.example.ui.TripsUiState
-import com.example.ui.SubstitutionUiState
 import com.example.ui.components.MapPlotPoint
 import com.example.ui.components.NoticeBanner
 import com.example.ui.components.RouteSchematicMap
@@ -81,14 +85,13 @@ fun ActiveTripContent(
   isOnline: Boolean,
   onRefresh: () -> Unit,
   onToggleOrder: (ChecklistOrder) -> Unit,
-  onSubstitute: (Int, Int) -> Unit,
-  onQuoteSubstitutions: (List<Map<String, Any?>>) -> Unit,
-  onConfirmSubstitutions: (String) -> Unit,
-  onCloseSubstitutions: () -> Unit,
+  onSubstitute: (ChecklistOrder) -> Unit = {},
+  onConfirmEarlier: (ChecklistOrder) -> Unit = {},
   onConfirmStep: (viajeId: Int, steps: List<PasoDto>) -> Unit,
   onRetryPending: (PendingConfirmationEntity) -> Unit,
   onToggleShareLocation: (viajeId: Int, paradaId: Int, enable: Boolean) -> Unit,
   onDismissNotice: () -> Unit,
+  listState: LazyListState = rememberLazyListState(),
 ) {
   val viaje = trips.viajeActivo ?: return
   val checklist = trips.checklist
@@ -97,15 +100,33 @@ fun ActiveTripContent(
   val isBusy = trips.confirmingParadaId != null
   val context = LocalContext.current
   val ext = LocalTapLinkColors.current
-  trips.substitution?.let { substitution ->
-    SubstitutionDialog(substitution, onQuoteSubstitutions, onConfirmSubstitutions, onCloseSubstitutions)
+  var upcoming by remember(viaje.id) { mutableStateOf<ChecklistOrder?>(null) }
+  upcoming?.takeIf { checklist?.orders?.contains(it) == true }?.let { target ->
+    val previous = trips.pickupsBefore(target)
+    val codes = previous.flatMap { it.codigos }.joinToString()
+    AlertDialog(
+      onDismissRequest = { upcoming = null },
+      title = { Text("Primero, el recojo anterior") },
+      text = {
+        Text(if (previous.isEmpty()) "Marca los pedidos anteriores de este local cuando los tengas en tus manos. Después podrás cambiar los productos de este pedido."
+          else "¿Ya tienes los pedidos $codes? Al confirmar su recojo podrás sustituir productos de ${target.order.codigos.joinToString()}.")
+      },
+      confirmButton = {
+        if (previous.isNotEmpty()) TextButton(onClick = {
+          upcoming = null
+          onConfirmEarlier(target)
+        }) { Text("Confirmar recojo y seguir") }
+        else TextButton(onClick = { upcoming = null }) { Text("Entendido") }
+      },
+      dismissButton = {
+        if (previous.isNotEmpty()) TextButton(onClick = { upcoming = null }) { Text("Cancelar") }
+      },
+    )
   }
   var showFullRoute by remember(viaje.id) { mutableStateOf(false) }
 
   val currentStep = viaje.nextPendingStep
   val steps = checklist?.steps ?: listOfNotNull(currentStep)
-  val listState = rememberLazyListState()
-  LaunchedEffect(viaje.id, currentStep?.id) { listState.scrollToItem(0) }
   val completedCount = viaje.paradas.count { it.isCompletada }
   val totalSteps = viaje.paradas.size
   val pendingForCurrent = trips.pendingConfirmations.firstOrNull {
@@ -272,7 +293,7 @@ fun ActiveTripContent(
                   shape = RoundedCornerShape(12.dp),
                   modifier = Modifier.weight(1f).height(48.dp).testTag("step_whatsapp_button"),
                 ) {
-                  Icon(Icons.Outlined.Chat, contentDescription = null, modifier = Modifier.size(18.dp))
+                  Icon(Icons.AutoMirrored.Outlined.Chat, contentDescription = null, modifier = Modifier.size(18.dp))
                   Spacer(Modifier.width(6.dp))
                   Text(stringResource(R.string.action_whatsapp))
                 }
@@ -288,13 +309,21 @@ fun ActiveTripContent(
               }
             }
 
+            if (currentStep.isEntrega && currentStep.saldoCentimos > 0) {
+              PaymentReminder(currentStep, onRefresh)
+            }
+            if (trips.requiresTripRefresh) {
+              TextButton(onClick = onRefresh) { Text("Actualizar pedidos antes de continuar") }
+            }
             if (checklist != null) {
               OrderSection(
                 checklist,
-                enabled = !isBusy && !hasPendingSync,
+                enabled = !isBusy && !hasPendingSync && !trips.requiresTripRefresh,
                 onToggle = onToggleOrder,
-                onSubstitute = { item -> onSubstitute(viaje.id, item.stepId) },
-                currentStepId = currentStep?.id,
+                onSubstitute = { item ->
+                  if (item.stepId == currentStep.id) onSubstitute(item) else upcoming = item
+                },
+                currentStepId = currentStep.id,
               )
             }
 
@@ -439,7 +468,7 @@ private fun OrderSection(
   enabled: Boolean,
   onToggle: (ChecklistOrder) -> Unit,
   onSubstitute: (ChecklistOrder) -> Unit,
-  currentStepId: Int?,
+  currentStepId: Int,
 ) {
   val ext = LocalTapLinkColors.current
   val pickup = checklist.isPickup
@@ -494,50 +523,70 @@ private fun OrderSection(
         border = BorderStroke(1.dp, if (checked) ext.successAccent else ext.subtleBorder),
         modifier = Modifier.fillMaxWidth(),
       ) {
-        Column(
-          verticalArrangement = Arrangement.spacedBy(8.dp),
-          modifier = Modifier
-            .testTag("${tag}_order_${item.stepId}_${item.index}")
-            .toggleable(
-              value = checked,
-              enabled = enabled && !order.completado,
-              role = Role.Checkbox,
-              onValueChange = { onToggle(item) },
-            )
-            .padding(12.dp),
-        ) {
-          Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-              Text(
-                text = if (order.adicional) "Pedido adicional" else "Pedido principal",
-                style = MaterialTheme.typography.titleSmall,
-                color = if (order.adicional) ext.warnAccent else MaterialTheme.colorScheme.onSurface,
+        Column {
+          Column(
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+              .testTag("${tag}_order_${item.stepId}_${item.index}")
+              .toggleable(
+                value = checked,
+                enabled = enabled && !order.completado,
+                role = Role.Checkbox,
+                onValueChange = { onToggle(item) },
               )
-              if (order.adicional) {
-                item.parentCode?.let { code ->
-                  Text(
-                    text = "Junto a $code",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  )
+              .padding(12.dp),
+          ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+              Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                  text = if (order.adicional) "Pedido adicional" else "Pedido principal",
+                  style = MaterialTheme.typography.titleSmall,
+                  color = if (order.adicional) ext.warnAccent else MaterialTheme.colorScheme.onSurface,
+                )
+                if (order.adicional) {
+                  item.parentCode?.let { code ->
+                    Text(
+                      text = "Junto a $code",
+                      style = MaterialTheme.typography.bodySmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                  }
                 }
+                if (order.codigos.isNotEmpty()) CodesRow(order.codigos)
               }
-              if (order.codigos.isNotEmpty()) CodesRow(order.codigos)
+              if (checked) {
+                Text(if (pickup) "Recibido" else "Entregado", style = MaterialTheme.typography.labelMedium, color = ext.successAccent)
+                Spacer(Modifier.width(6.dp))
+              }
+              Checkbox(checked = checked, onCheckedChange = null, enabled = enabled && !order.completado)
             }
-            if (checked) {
-              Text(if (pickup) "Recibido" else "Entregado", style = MaterialTheme.typography.labelMedium, color = ext.successAccent)
-              Spacer(Modifier.width(6.dp))
-            }
-            Checkbox(checked = checked, onCheckedChange = null, enabled = enabled && !order.completado)
+            order.lineas.forEach { LineaRow(it, checked = checked) }
           }
-          order.lineas.forEach { LineaRow(it, checked = checked) }
           if (pickup && !order.completado) {
-            OutlinedButton(
+            val active = item.stepId == currentStepId
+            HorizontalDivider(color = ext.subtleBorder)
+            Surface(
               onClick = { onSubstitute(item) },
-              enabled = enabled && item.stepId == currentStepId,
+              enabled = enabled,
+              color = MaterialTheme.colorScheme.surface,
+              contentColor = if (active) ext.pickupAccent else MaterialTheme.colorScheme.onSurfaceVariant,
               modifier = Modifier.fillMaxWidth().testTag("substitute_order_${item.stepId}_${item.index}"),
             ) {
-              Text(if (item.stepId == currentStepId) "⇄  Sustituir productos de este pedido" else "Sustitución disponible al llegar a este recojo")
+              Row(
+                Modifier.heightIn(min = 52.dp).padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+              ) {
+                Surface(
+                  shape = RoundedCornerShape(10.dp),
+                  color = if (active) ext.pickupContainer else MaterialTheme.colorScheme.surfaceVariant,
+                  contentColor = if (active) ext.pickupAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                ) {
+                  Icon(if (active) Icons.Outlined.SwapHoriz else Icons.Outlined.Lock, null, Modifier.padding(6.dp).size(20.dp))
+                }
+                Text("Sustituir productos", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                Icon(Icons.Outlined.ChevronRight, null, Modifier.size(20.dp))
+              }
             }
           }
         }

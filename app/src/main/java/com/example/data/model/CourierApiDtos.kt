@@ -132,6 +132,7 @@ data class LineaDto(
   val cantidad: Double,
   val notas: String? = null,
   val componentes: List<ComponenteDto> = emptyList(),
+  @Json(name = "subtotal_centimos") val subtotalCentimos: Int? = null,
 )
 
 @JsonClass(generateAdapter = true)
@@ -164,6 +165,7 @@ data class LineaSustituibleDto(
   @Json(name = "nombre_producto") val nombreProducto: String,
   val cantidad: Double,
   val notas: String? = null,
+  val componentes: List<ComponenteDto> = emptyList(),
 )
 
 @JsonClass(generateAdapter = true)
@@ -186,6 +188,8 @@ data class ProductoSustitucionDto(
   val variantes: List<VarianteSustitucionDto> = emptyList(),
   @Json(name = "es_combo") val esCombo: Boolean,
   @Json(name = "grupos_opciones") val gruposOpciones: List<GrupoOpcionesSustitucionDto> = emptyList(),
+  val categoria: String? = null,
+  val componentes: List<OpcionSustitucionDto> = emptyList(),
 )
 
 @JsonClass(generateAdapter = true)
@@ -207,6 +211,7 @@ data class OpcionSustitucionDto(
   val nombre: String,
   val disponible: Boolean,
   @Json(name = "adicional_centimos") val adicionalCentimos: Int,
+  val cantidad: Double = 1.0,
 )
 
 @JsonClass(generateAdapter = true)
@@ -222,6 +227,7 @@ data class TotalSustitucionDto(
   val local: String,
   @Json(name = "antes_centimos") val antesCentimos: Int,
   @Json(name = "despues_centimos") val despuesCentimos: Int,
+  val productos: List<LineaDto> = emptyList(),
 )
 
 @JsonClass(generateAdapter = true)
@@ -251,6 +257,8 @@ data class PasoDto(
   val codigos: List<String> = emptyList(),
   val lineas: List<LineaDto> = emptyList(),
   val pedidos: List<PedidoDelPasoDto> = emptyList(),
+  @Json(name = "saldo_centimos") val saldoCentimos: Int = 0,
+  @Json(name = "pagos_sustitucion") val pagosSustitucion: List<String> = emptyList(),
 ) {
   val isRecojo: Boolean get() = tipo == "recojo"
   val isEntrega: Boolean get() = tipo == "entrega"

@@ -15,8 +15,6 @@ import com.example.data.model.PasoDto
 import com.example.data.model.PosicionDto
 import com.example.data.model.RepartidorDto
 import com.example.data.model.ViajeActivoDto
-import com.example.data.model.SustitucionOpcionesDto
-import com.example.data.model.CotizacionSustitucionDto
 import com.example.data.model.confirmationIds
 import com.example.data.model.orderChecklist
 import com.example.data.network.ApiResult
@@ -70,10 +68,34 @@ data class TripsUiState(
   val selectedOfferId: Int? = null,
   val pendingConfirmations: List<PendingConfirmationEntity> = emptyList(),
   val substitution: SubstitutionUiState? = null,
+  val requiresTripRefresh: Boolean = false,
 ) {
   fun withTrip(trip: ViajeActivoDto?): TripsUiState {
     val previous = checklist.takeIf { trip?.id == viajeActivo?.id }
-    return copy(viajeActivo = trip, checklist = trip?.orderChecklist(previous))
+    val step = trip?.nextPendingStep
+    val original = viajeActivo?.nextPendingStep
+    val session = substitution?.let {
+      when {
+        it.result != null || it.invalid || it.saving && it.quote != null -> it
+        trip?.id != it.viajeId || step?.id != it.paradaId || step.codigos != original?.codigos ||
+          step.lineas != original.lineas || step.pedidos != original.pedidos ->
+          it.invalidate("El pedido cambió. Revisa el recojo actualizado.")
+        else -> it
+      }
+    }
+    return copy(viajeActivo = trip, checklist = trip?.orderChecklist(previous), substitution = session)
+  }
+
+  // Solo se pueden adelantar recojos completos del mismo local, nunca entregas o fracciones de un paso.
+  fun pickupsBefore(target: ChecklistOrder): List<PasoDto> {
+    val list = checklist ?: return emptyList()
+    if (!list.isPickup || target !in list.orders || confirmingParadaId != null || requiresTripRefresh) return emptyList()
+    val earlier = list.steps.takeWhile { it.id != target.stepId }
+    if (earlier.size == list.steps.size || earlier.any { !it.puedeConfirmar }) return emptyList()
+    if (pendingConfirmations.any { it.viajeId == viajeActivo?.id }) return emptyList()
+    return earlier.takeIf { steps ->
+      list.orders.filter { item -> steps.any { it.id == item.stepId } }.all(list::isChecked)
+    }.orEmpty()
   }
 
   fun afterConfirmation(step: PasoDto): TripsUiState {
@@ -85,6 +107,7 @@ data class TripsUiState(
   }
 
   fun confirmableSteps(): List<PasoDto> {
+    if (requiresTripRefresh || substitution != null) return emptyList()
     val trip = viajeActivo ?: return emptyList()
     val current = trip.nextPendingStep ?: return emptyList()
     val steps = checklist?.takeIf { it.canConfirm }?.steps ?: return emptyList()
@@ -94,18 +117,6 @@ data class TripsUiState(
     return if (confirmingParadaId == null && current.puedeConfirmar && !pendingSync) steps else emptyList()
   }
 }
-
-data class SubstitutionUiState(
-  val viajeId: Int,
-  val paradaId: Int,
-  val loading: Boolean = true,
-  val saving: Boolean = false,
-  val options: SustitucionOpcionesDto? = null,
-  val quote: CotizacionSustitucionDto? = null,
-  val changes: List<Map<String, Any?>> = emptyList(),
-  val error: String? = null,
-  val success: String? = null,
-)
 
 data class WalletUiState(
   val isLoading: Boolean = false,
@@ -157,33 +168,72 @@ class CourierViewModel(application: Application) : AndroidViewModel(application)
   private var isScreenVisible = false
   private var lastKnownAccountId: Long = 0L
 
-  fun openSubstitutions(viajeId: Int, paradaId: Int) {
-    _uiState.update { it.copy(trips = it.trips.copy(substitution = SubstitutionUiState(viajeId, paradaId))) }
+  fun openSubstitutions(item: ChecklistOrder) {
+    val trips = _uiState.value.trips
+    val trip = trips.viajeActivo ?: return
+    val step = trip.nextPendingStep ?: return
+    val list = trips.checklist ?: return
+    if (trips.substitution != null || trips.confirmingParadaId != null || trips.requiresTripRefresh ||
+      !step.isRecojo || item.stepId != step.id || item !in list.orders || item.order.completado ||
+      trips.pendingConfirmations.any { it.viajeId == trip.id }) return
+    val request = SubstitutionUiState(
+      trip.id, step.id, step.nombre, item.order.codigos,
+      list.orders.filter { it.stepId == step.id && it.order.adicional }.flatMap { it.order.codigos }.toSet(),
+    )
+    updateSession(null, request)
+    fetchOptions(request)
+  }
+
+  fun confirmEarlierPickups(item: ChecklistOrder) {
+    val trips = _uiState.value.trips
+    val trip = trips.viajeActivo ?: return
+    val earlier = trips.pickupsBefore(item)
+    if (earlier.isNotEmpty() && trips.substitution == null) {
+      confirmSteps(trip, earlier, continueWith = item)
+    }
+  }
+
+  private fun updateSession(expected: SubstitutionUiState?, next: SubstitutionUiState?) {
+    _uiState.update { state ->
+      if (state.trips.substitution !== expected) state
+      else state.copy(trips = state.trips.copy(substitution = next))
+    }
+  }
+
+  private fun fetchOptions(request: SubstitutionUiState) {
     viewModelScope.launch {
-      when (val result = repo.getSubstitutionOptions(viajeId, paradaId)) {
-        is ApiResult.Success -> _uiState.update { state ->
-          state.copy(trips = state.trips.copy(substitution = state.trips.substitution?.copy(loading = false, options = result.data)))
-        }
-        is ApiResult.Error -> _uiState.update { state ->
-          state.copy(trips = state.trips.copy(substitution = state.trips.substitution?.copy(loading = false, error = result.summaryMessage())))
-        }
+      when (val result = repo.getSubstitutionOptions(request.viajeId, request.paradaId)) {
+        is ApiResult.Success -> updateSession(request, request.copy(loading = false, options = result.data))
+        is ApiResult.Error -> substitutionError(request, result)
       }
     }
   }
 
-  fun quoteSubstitutions(changes: List<Map<String, Any?>>) {
+  fun retrySubstitutions() {
     val current = _uiState.value.trips.substitution ?: return
-    val version = current.options?.version ?: return
-    if (changes.isEmpty()) return
+    if (current.invalid || current.loading || current.options != null) return
+    val request = current.copy(loading = true, error = null)
+    updateSession(current, request)
+    fetchOptions(request)
+  }
+
+  fun editSubstitutions(draft: SubstitutionDraft) {
+    val current = _uiState.value.trips.substitution ?: return
+    if (current.saving || current.invalid || current.result != null) return
+    updateSession(current, current.copy(draft = draft, error = null, quote = null))
+  }
+
+  fun quoteSubstitutions() {
+    val current = _uiState.value.trips.substitution ?: return
+    val options = current.options ?: return
+    if (!current.draft.canQuote || current.saving || current.invalid || current.quote != null || current.result != null) return
+    val request = current.copy(saving = true, error = null)
+    updateSession(current, request)
+    val body = mapOf("version" to options.version, "cambios" to current.draft.issues.map { it.change() })
     viewModelScope.launch {
-      _uiState.update { it.copy(trips = it.trips.copy(substitution = current.copy(saving = true, error = null, changes = changes, quote = null))) }
-      when (val result = repo.quoteSubstitutions(current.viajeId, current.paradaId, mapOf("version" to version, "cambios" to changes))) {
-        is ApiResult.Success -> _uiState.update { state ->
-          state.copy(trips = state.trips.copy(substitution = state.trips.substitution?.copy(saving = false, quote = result.data)))
-        }
-        is ApiResult.Error -> _uiState.update { state ->
-          state.copy(trips = state.trips.copy(substitution = state.trips.substitution?.copy(saving = false, error = result.summaryMessage())))
-        }
+      when (val result = repo.quoteSubstitutions(current.viajeId, current.paradaId, body)) {
+        is ApiResult.Success -> updateSession(request, request.copy(saving = false, quote = result.data))
+        is ApiResult.Error -> substitutionError(request, result)
       }
     }
   }
@@ -191,25 +241,64 @@ class CourierViewModel(application: Application) : AndroidViewModel(application)
   fun confirmSubstitutions(channel: String) {
     val current = _uiState.value.trips.substitution ?: return
     val options = current.options ?: return
-    val quote = current.quote ?: return
-    val signature = quote.firma ?: return
-    val body = mapOf("version" to options.version, "cambios" to current.changes, "firma" to signature, "canal" to channel, "cliente_confirmo" to true)
+    val signature = current.quote?.firma ?: return
+    if (current.saving || current.invalid || current.result != null || !current.draft.canQuote) return
+    val contact = when (channel) {
+      "llamada" -> options.telefono
+      "whatsapp" -> options.whatsappUrl
+      else -> null
+    }
+    if (contact.isNullOrBlank()) return
+    val request = current.copy(saving = true, error = null)
+    updateSession(current, request)
+    val body = mapOf(
+      "version" to options.version, "cambios" to current.draft.issues.map { it.change() },
+      "firma" to signature, "canal" to channel, "cliente_confirmo" to true,
+    )
     viewModelScope.launch {
-      _uiState.update { it.copy(trips = it.trips.copy(substitution = current.copy(saving = true, error = null))) }
-      when (val result = repo.confirmSubstitutions(current.viajeId, current.paradaId, body)) {
-        is ApiResult.Success -> {
-          _uiState.update { it.copy(trips = it.trips.copy(substitution = current.copy(saving = false, success = "Sustitución confirmada.", quote = result.data))) }
-          loadTrips(silent = true)
-        }
-        is ApiResult.Error -> _uiState.update { state ->
-          state.copy(trips = state.trips.copy(substitution = state.trips.substitution?.copy(saving = false, error = result.summaryMessage())))
-        }
+      val result = repo.confirmSubstitutions(current.viajeId, current.paradaId, body)
+      if (_uiState.value.trips.substitution !== request) return@launch
+      when (result) {
+        is ApiResult.Success -> refreshAfterChanges(request.copy(saving = false, result = result.data))
+        is ApiResult.Error -> substitutionError(request, result)
       }
     }
   }
 
+  private fun substitutionError(request: SubstitutionUiState, error: ApiResult.Error) {
+    if (_uiState.value.trips.substitution !== request) return
+    if (error.isUnauthorized) {
+      handleSessionExpired()
+      return
+    }
+    val uncertain = request.quote != null && (error.isNetworkError || error.code >= 500 || error.code <= 0 || error.code == 408 || error.code in 200..299)
+    val failed = request.copy(loading = false, saving = false, quote = null, error = when {
+      uncertain -> "No pudimos verificar el resultado. Revisa el pedido actualizado antes de hacer más cambios."
+      error.isConflict -> "El pedido o los precios cambiaron. Vuelve a abrir Sustituciones."
+      else -> error.summaryMessage()
+    })
+    if (uncertain || error.isConflict || error.isNotFound || error.isForbidden) {
+      refreshAfterChanges(failed.invalidate(failed.error ?: error.message))
+    } else {
+      updateSession(request, failed)
+    }
+  }
+
+  private fun refreshAfterChanges(session: SubstitutionUiState) {
+    confirmationRevision++
+    _uiState.update { state ->
+      val trips = state.trips
+      state.copy(trips = trips.copy(
+        substitution = session, requiresTripRefresh = true,
+        checklist = trips.checklist?.copy(checked = trips.checklist.checked.filterNot { it.stepId == session.paradaId }.toSet()),
+      ))
+    }
+    loadTrips()
+  }
+
   fun closeSubstitutions() {
-    _uiState.update { it.copy(trips = it.trips.copy(substitution = null)) }
+    val current = _uiState.value.trips.substitution ?: return
+    if (!current.saving) updateSession(current, null)
   }
 
   init {
@@ -601,6 +690,7 @@ class CourierViewModel(application: Application) : AndroidViewModel(application)
           _uiState.update { state ->
             state.copy(
               trips = state.trips.withTrip(panel.viaje).copy(
+                requiresTripRefresh = false,
                 isLoading = false,
                 isRefreshingManual = false,
                 ofertas = panel.ofertas,
@@ -751,7 +841,12 @@ class CourierViewModel(application: Application) : AndroidViewModel(application)
     confirmSteps(trip, listOf(step), entity)
   }
 
-  private fun confirmSteps(trip: ViajeActivoDto, steps: List<PasoDto>, retry: PendingConfirmationEntity? = null) {
+  private fun confirmSteps(
+    trip: ViajeActivoDto,
+    steps: List<PasoDto>,
+    retry: PendingConfirmationEntity? = null,
+    continueWith: ChecklistOrder? = null,
+  ) {
     val auth = _uiState.value.authState as? AuthState.Authenticated ?: return
     if (_uiState.value.trips.confirmingParadaId != null) return
     confirmationRevision++
@@ -812,6 +907,7 @@ class CourierViewModel(application: Application) : AndroidViewModel(application)
       }
       loadTrips(silent = false)
       if (finished) loadWallet(silent = true)
+      if (continueWith != null) openSubstitutions(continueWith)
     }
   }
 

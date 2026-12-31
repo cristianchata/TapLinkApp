@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -56,15 +57,14 @@ fun TripsScreen(
   connectionStatus: ConnectionUiStatus,
   isTogglingConnection: Boolean,
   tripsState: TripsUiState,
+  tripScroll: LazyListState,
   onOpenDiagnostics: () -> Unit,
   onToggleConnection: (Boolean) -> Unit,
   onRefresh: () -> Unit,
   onAcceptOffer: (OfertaDto) -> Unit,
   onToggleOrder: (ChecklistOrder) -> Unit,
-  onSubstitute: (Int, Int) -> Unit,
-  onQuoteSubstitutions: (List<Map<String, Any?>>) -> Unit,
-  onConfirmSubstitutions: (String) -> Unit,
-  onCloseSubstitutions: () -> Unit,
+  onSubstitute: (ChecklistOrder) -> Unit,
+  onConfirmEarlier: (ChecklistOrder) -> Unit,
   onConfirmStep: (Int, List<PasoDto>) -> Unit,
   onRetryPending: (PendingConfirmationEntity) -> Unit,
   onToggleShareLocation: (Int, Int, Boolean) -> Unit,
@@ -81,13 +81,12 @@ fun TripsScreen(
       )
       ActiveTripContent(
         trips = tripsState,
+        listState = tripScroll,
         isOnline = connectionStatus == ConnectionUiStatus.ONLINE,
         onRefresh = onRefresh,
         onToggleOrder = onToggleOrder,
         onSubstitute = onSubstitute,
-        onQuoteSubstitutions = onQuoteSubstitutions,
-        onConfirmSubstitutions = onConfirmSubstitutions,
-        onCloseSubstitutions = onCloseSubstitutions,
+        onConfirmEarlier = onConfirmEarlier,
         onConfirmStep = onConfirmStep,
         onRetryPending = onRetryPending,
         onToggleShareLocation = onToggleShareLocation,
