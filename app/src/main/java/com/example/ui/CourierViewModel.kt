@@ -72,30 +72,32 @@ data class TripsUiState(
 ) {
   fun withTrip(trip: ViajeActivoDto?): TripsUiState {
     val previous = checklist.takeIf { trip?.id == viajeActivo?.id }
-    val step = trip?.nextPendingStep
-    val original = viajeActivo?.nextPendingStep
-    val session = substitution?.let {
+    val next = trip?.orderChecklist(previous)
+    val session = substitution?.let { current ->
+      val step = next?.steps?.find { it.id == current.paradaId && it.isRecojo }
+      val original = previous?.steps?.find { it.id == current.paradaId }
       when {
-        it.result != null || it.invalid || it.saving && it.quote != null -> it
-        trip?.id != it.viajeId || step?.id != it.paradaId || step.codigos != original?.codigos ||
+        current.result != null || current.invalid || current.saving && current.quote != null -> current
+        trip?.id != current.viajeId || step == null || original == null || step.codigos != original.codigos ||
           step.lineas != original.lineas || step.pedidos != original.pedidos ->
-          it.invalidate("El pedido cambió. Revisa el recojo actualizado.")
-        else -> it
+          current.invalidate("El pedido cambió. Revisa el recojo actualizado.")
+        else -> current
       }
     }
-    return copy(viajeActivo = trip, checklist = trip?.orderChecklist(previous), substitution = session)
+    return copy(viajeActivo = trip, checklist = next, substitution = session)
   }
 
-  // Solo se pueden adelantar recojos completos del mismo local, nunca entregas o fracciones de un paso.
-  fun pickupsBefore(target: ChecklistOrder): List<PasoDto> {
-    val list = checklist ?: return emptyList()
-    if (!list.isPickup || target !in list.orders || confirmingParadaId != null || requiresTripRefresh) return emptyList()
-    val earlier = list.steps.takeWhile { it.id != target.stepId }
-    if (earlier.size == list.steps.size || earlier.any { !it.puedeConfirmar }) return emptyList()
-    if (pendingConfirmations.any { it.viajeId == viajeActivo?.id }) return emptyList()
-    return earlier.takeIf { steps ->
-      list.orders.filter { item -> steps.any { it.id == item.stepId } }.all(list::isChecked)
-    }.orEmpty()
+  fun substitutionFor(item: ChecklistOrder): SubstitutionUiState? {
+    val trip = viajeActivo ?: return null
+    val list = checklist ?: return null
+    if (substitution != null || confirmingParadaId != null || requiresTripRefresh ||
+      !list.isPickup || item !in list.orders || item.order.completado ||
+      pendingConfirmations.any { it.viajeId == trip.id }) return null
+    val step = list.steps.find { it.id == item.stepId } ?: return null
+    return SubstitutionUiState(
+      trip.id, step.id, step.nombre, item.order.codigos,
+      list.orders.filter { it.stepId == step.id && it.order.adicional }.flatMap { it.order.codigos }.toSet(),
+    )
   }
 
   fun afterConfirmation(step: PasoDto): TripsUiState {
@@ -169,28 +171,9 @@ class CourierViewModel(application: Application) : AndroidViewModel(application)
   private var lastKnownAccountId: Long = 0L
 
   fun openSubstitutions(item: ChecklistOrder) {
-    val trips = _uiState.value.trips
-    val trip = trips.viajeActivo ?: return
-    val step = trip.nextPendingStep ?: return
-    val list = trips.checklist ?: return
-    if (trips.substitution != null || trips.confirmingParadaId != null || trips.requiresTripRefresh ||
-      !step.isRecojo || item.stepId != step.id || item !in list.orders || item.order.completado ||
-      trips.pendingConfirmations.any { it.viajeId == trip.id }) return
-    val request = SubstitutionUiState(
-      trip.id, step.id, step.nombre, item.order.codigos,
-      list.orders.filter { it.stepId == step.id && it.order.adicional }.flatMap { it.order.codigos }.toSet(),
-    )
+    val request = _uiState.value.trips.substitutionFor(item) ?: return
     updateSession(null, request)
     fetchOptions(request)
-  }
-
-  fun confirmEarlierPickups(item: ChecklistOrder) {
-    val trips = _uiState.value.trips
-    val trip = trips.viajeActivo ?: return
-    val earlier = trips.pickupsBefore(item)
-    if (earlier.isNotEmpty() && trips.substitution == null) {
-      confirmSteps(trip, earlier, continueWith = item)
-    }
   }
 
   private fun updateSession(expected: SubstitutionUiState?, next: SubstitutionUiState?) {
@@ -845,7 +828,6 @@ class CourierViewModel(application: Application) : AndroidViewModel(application)
     trip: ViajeActivoDto,
     steps: List<PasoDto>,
     retry: PendingConfirmationEntity? = null,
-    continueWith: ChecklistOrder? = null,
   ) {
     val auth = _uiState.value.authState as? AuthState.Authenticated ?: return
     if (_uiState.value.trips.confirmingParadaId != null) return
@@ -907,7 +889,6 @@ class CourierViewModel(application: Application) : AndroidViewModel(application)
       }
       loadTrips(silent = false)
       if (finished) loadWallet(silent = true)
-      if (continueWith != null) openSubstitutions(continueWith)
     }
   }
 

@@ -276,7 +276,6 @@ private fun TapLinkApp(viewModel: CourierViewModel) {
                       onAcceptOffer = viewModel::acceptOffer,
                       onToggleOrder = viewModel::toggleOrder,
                       onSubstitute = viewModel::openSubstitutions,
-                      onConfirmEarlier = viewModel::confirmEarlierPickups,
                       onConfirmStep = viewModel::confirmCurrentStep,
                       onRetryPending = viewModel::retryPendingConfirmation,
                       onToggleShareLocation = viewModel::toggleShareDeliveryLocation,

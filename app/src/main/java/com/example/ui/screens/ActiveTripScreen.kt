@@ -25,7 +25,6 @@ import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.LocationOn
-import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MyLocation
 import androidx.compose.material.icons.outlined.Navigation
 import androidx.compose.material.icons.outlined.Phone
@@ -35,7 +34,6 @@ import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -86,7 +84,6 @@ fun ActiveTripContent(
   onRefresh: () -> Unit,
   onToggleOrder: (ChecklistOrder) -> Unit,
   onSubstitute: (ChecklistOrder) -> Unit = {},
-  onConfirmEarlier: (ChecklistOrder) -> Unit = {},
   onConfirmStep: (viajeId: Int, steps: List<PasoDto>) -> Unit,
   onRetryPending: (PendingConfirmationEntity) -> Unit,
   onToggleShareLocation: (viajeId: Int, paradaId: Int, enable: Boolean) -> Unit,
@@ -100,29 +97,6 @@ fun ActiveTripContent(
   val isBusy = trips.confirmingParadaId != null
   val context = LocalContext.current
   val ext = LocalTapLinkColors.current
-  var upcoming by remember(viaje.id) { mutableStateOf<ChecklistOrder?>(null) }
-  upcoming?.takeIf { checklist?.orders?.contains(it) == true }?.let { target ->
-    val previous = trips.pickupsBefore(target)
-    val codes = previous.flatMap { it.codigos }.joinToString()
-    AlertDialog(
-      onDismissRequest = { upcoming = null },
-      title = { Text("Primero, el recojo anterior") },
-      text = {
-        Text(if (previous.isEmpty()) "Marca los pedidos anteriores de este local cuando los tengas en tus manos. Después podrás cambiar los productos de este pedido."
-          else "¿Ya tienes los pedidos $codes? Al confirmar su recojo podrás sustituir productos de ${target.order.codigos.joinToString()}.")
-      },
-      confirmButton = {
-        if (previous.isNotEmpty()) TextButton(onClick = {
-          upcoming = null
-          onConfirmEarlier(target)
-        }) { Text("Confirmar recojo y seguir") }
-        else TextButton(onClick = { upcoming = null }) { Text("Entendido") }
-      },
-      dismissButton = {
-        if (previous.isNotEmpty()) TextButton(onClick = { upcoming = null }) { Text("Cancelar") }
-      },
-    )
-  }
   var showFullRoute by remember(viaje.id) { mutableStateOf(false) }
 
   val currentStep = viaje.nextPendingStep
@@ -320,10 +294,7 @@ fun ActiveTripContent(
                 checklist,
                 enabled = !isBusy && !hasPendingSync && !trips.requiresTripRefresh,
                 onToggle = onToggleOrder,
-                onSubstitute = { item ->
-                  if (item.stepId == currentStep.id) onSubstitute(item) else upcoming = item
-                },
-                currentStepId = currentStep.id,
+                onSubstitute = onSubstitute,
               )
             }
 
@@ -468,7 +439,6 @@ private fun OrderSection(
   enabled: Boolean,
   onToggle: (ChecklistOrder) -> Unit,
   onSubstitute: (ChecklistOrder) -> Unit,
-  currentStepId: Int,
 ) {
   val ext = LocalTapLinkColors.current
   val pickup = checklist.isPickup
@@ -563,13 +533,12 @@ private fun OrderSection(
             order.lineas.forEach { LineaRow(it, checked = checked) }
           }
           if (pickup && !order.completado) {
-            val active = item.stepId == currentStepId
             HorizontalDivider(color = ext.subtleBorder)
             Surface(
               onClick = { onSubstitute(item) },
               enabled = enabled,
               color = MaterialTheme.colorScheme.surface,
-              contentColor = if (active) ext.pickupAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+              contentColor = ext.pickupAccent,
               modifier = Modifier.fillMaxWidth().testTag("substitute_order_${item.stepId}_${item.index}"),
             ) {
               Row(
@@ -579,10 +548,10 @@ private fun OrderSection(
               ) {
                 Surface(
                   shape = RoundedCornerShape(10.dp),
-                  color = if (active) ext.pickupContainer else MaterialTheme.colorScheme.surfaceVariant,
-                  contentColor = if (active) ext.pickupAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                  color = ext.pickupContainer,
+                  contentColor = ext.pickupAccent,
                 ) {
-                  Icon(if (active) Icons.Outlined.SwapHoriz else Icons.Outlined.Lock, null, Modifier.padding(6.dp).size(20.dp))
+                  Icon(Icons.Outlined.SwapHoriz, null, Modifier.padding(6.dp).size(20.dp))
                 }
                 Text("Sustituir productos", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
                 Icon(Icons.Outlined.ChevronRight, null, Modifier.size(20.dp))

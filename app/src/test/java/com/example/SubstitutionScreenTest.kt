@@ -20,7 +20,7 @@ import org.robolectric.annotation.Config
 class SubstitutionScreenTest {
   @get:Rule val compose = createComposeRule()
 
-  @Test fun additionalOrderActionDoesNotMarkPickupReceived() {
+  @Test fun additionalAndLaterOrderActionsDoNotMarkPickupReceived() {
     var selected: ChecklistOrder? = null
     compose.setContent {
       TapLinkTheme {
@@ -34,6 +34,10 @@ class SubstitutionScreenTest {
     }
     compose.onNodeWithTag("substitute_order_101_1").performScrollTo().performClick()
     assertEquals(extraOrder, selected?.order)
+    compose.onNodeWithTag("substitute_order_102_0").performScrollTo().assertIsEnabled().performClick()
+    assertEquals(102, selected?.stepId)
+    assertEquals(listOf("M-B"), selected?.order?.codigos)
+    compose.onNodeWithTag("pickup_order_101_0").assertIsOff()
     compose.onNodeWithTag("pickup_order_101_1").assertIsOff()
   }
 

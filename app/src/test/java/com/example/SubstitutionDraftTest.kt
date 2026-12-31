@@ -82,14 +82,24 @@ class SubstitutionDraftTest {
     assertTrue(message.contains("Sin saldo pendiente"))
   }
 
-  @Test fun laterPickupRequiresTheMainAndAdditionalOrdersToBeCheckedFirst() {
+  @Test fun anyPickupAtTheCurrentStoreCanBeEditedWithoutReceivingEarlierOrders() {
     val trips = TripsUiState(viajeActivo = pickupTrip)
     val checklist = requireNotNull(trips.checklist)
     val (main, additional, later) = checklist.orders
-    val partial = checklist.toggle(main)
-    assertTrue(trips.copy(checklist = partial).pickupsBefore(later).isEmpty())
-    assertEquals(listOf(restaurant), trips.copy(checklist = partial.toggle(additional)).pickupsBefore(later))
-    assertTrue(trips.pickupsBefore(additional).isEmpty())
+    val request = requireNotNull(trips.substitutionFor(later))
+    assertEquals(102, request.paradaId)
+    assertEquals(listOf("M-B"), request.focusCodes)
+    assertTrue(request.additionalCodes.isEmpty())
+    assertEquals(101, trips.substitutionFor(additional)?.paradaId)
+    assertEquals(0, checklist.checkedCount)
+    assertEquals(request, trips.copy(checklist = checklist.toggle(main).toggle(additional)).substitutionFor(later))
+    val editing = trips.copy(substitution = request)
+    assertEquals(request, editing.withTrip(pickupTrip).substitution)
+    val changed = pickupTrip.copy(paradas = listOf(restaurant, secondOrder.copy(lineas = emptyList()), home, office))
+    assertTrue(requireNotNull(editing.withTrip(changed).substitution).invalid)
+    val anotherStore = pickupTrip.copy(paradas = listOf(restaurant, secondOrder.copy(nombre = "Otro local"), home, office))
+    assertNull(trips.withTrip(anotherStore).substitutionFor(later))
+    assertTrue(requireNotNull(editing.withTrip(anotherStore).substitution).invalid)
   }
 
   @Test fun stalePickupDiscardsTheDraftButAFinishedTripKeepsTheReceipt() {
