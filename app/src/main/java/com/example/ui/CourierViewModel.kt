@@ -15,6 +15,8 @@ import com.example.data.model.PasoDto
 import com.example.data.model.PosicionDto
 import com.example.data.model.RepartidorDto
 import com.example.data.model.ViajeActivoDto
+import com.example.data.model.SustitucionOpcionesDto
+import com.example.data.model.CotizacionSustitucionDto
 import com.example.data.model.confirmationIds
 import com.example.data.model.orderChecklist
 import com.example.data.network.ApiResult
@@ -67,6 +69,7 @@ data class TripsUiState(
   val sharingParadaId: Int? = null,
   val selectedOfferId: Int? = null,
   val pendingConfirmations: List<PendingConfirmationEntity> = emptyList(),
+  val substitution: SubstitutionUiState? = null,
 ) {
   fun withTrip(trip: ViajeActivoDto?): TripsUiState {
     val previous = checklist.takeIf { trip?.id == viajeActivo?.id }
@@ -91,6 +94,18 @@ data class TripsUiState(
     return if (confirmingParadaId == null && current.puedeConfirmar && !pendingSync) steps else emptyList()
   }
 }
+
+data class SubstitutionUiState(
+  val viajeId: Int,
+  val paradaId: Int,
+  val loading: Boolean = true,
+  val saving: Boolean = false,
+  val options: SustitucionOpcionesDto? = null,
+  val quote: CotizacionSustitucionDto? = null,
+  val changes: List<Map<String, Any?>> = emptyList(),
+  val error: String? = null,
+  val success: String? = null,
+)
 
 data class WalletUiState(
   val isLoading: Boolean = false,
@@ -141,6 +156,61 @@ class CourierViewModel(application: Application) : AndroidViewModel(application)
   private var accountObserversJob: Job? = null
   private var isScreenVisible = false
   private var lastKnownAccountId: Long = 0L
+
+  fun openSubstitutions(viajeId: Int, paradaId: Int) {
+    _uiState.update { it.copy(trips = it.trips.copy(substitution = SubstitutionUiState(viajeId, paradaId))) }
+    viewModelScope.launch {
+      when (val result = repo.getSubstitutionOptions(viajeId, paradaId)) {
+        is ApiResult.Success -> _uiState.update { state ->
+          state.copy(trips = state.trips.copy(substitution = state.trips.substitution?.copy(loading = false, options = result.data)))
+        }
+        is ApiResult.Error -> _uiState.update { state ->
+          state.copy(trips = state.trips.copy(substitution = state.trips.substitution?.copy(loading = false, error = result.summaryMessage())))
+        }
+      }
+    }
+  }
+
+  fun quoteSubstitutions(changes: List<Map<String, Any?>>) {
+    val current = _uiState.value.trips.substitution ?: return
+    val version = current.options?.version ?: return
+    if (changes.isEmpty()) return
+    viewModelScope.launch {
+      _uiState.update { it.copy(trips = it.trips.copy(substitution = current.copy(saving = true, error = null, changes = changes, quote = null))) }
+      when (val result = repo.quoteSubstitutions(current.viajeId, current.paradaId, mapOf("version" to version, "cambios" to changes))) {
+        is ApiResult.Success -> _uiState.update { state ->
+          state.copy(trips = state.trips.copy(substitution = state.trips.substitution?.copy(saving = false, quote = result.data)))
+        }
+        is ApiResult.Error -> _uiState.update { state ->
+          state.copy(trips = state.trips.copy(substitution = state.trips.substitution?.copy(saving = false, error = result.summaryMessage())))
+        }
+      }
+    }
+  }
+
+  fun confirmSubstitutions(channel: String) {
+    val current = _uiState.value.trips.substitution ?: return
+    val options = current.options ?: return
+    val quote = current.quote ?: return
+    val signature = quote.firma ?: return
+    val body = mapOf("version" to options.version, "cambios" to current.changes, "firma" to signature, "canal" to channel, "cliente_confirmo" to true)
+    viewModelScope.launch {
+      _uiState.update { it.copy(trips = it.trips.copy(substitution = current.copy(saving = true, error = null))) }
+      when (val result = repo.confirmSubstitutions(current.viajeId, current.paradaId, body)) {
+        is ApiResult.Success -> {
+          _uiState.update { it.copy(trips = it.trips.copy(substitution = current.copy(saving = false, success = "Sustitución confirmada.", quote = result.data))) }
+          loadTrips(silent = true)
+        }
+        is ApiResult.Error -> _uiState.update { state ->
+          state.copy(trips = state.trips.copy(substitution = state.trips.substitution?.copy(saving = false, error = result.summaryMessage())))
+        }
+      }
+    }
+  }
+
+  fun closeSubstitutions() {
+    _uiState.update { it.copy(trips = it.trips.copy(substitution = null)) }
+  }
 
   init {
     viewModelScope.launch {

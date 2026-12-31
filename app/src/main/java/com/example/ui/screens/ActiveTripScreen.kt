@@ -66,6 +66,7 @@ import com.example.data.model.LineaDto
 import com.example.data.model.OrderChecklist
 import com.example.data.model.PasoDto
 import com.example.ui.TripsUiState
+import com.example.ui.SubstitutionUiState
 import com.example.ui.components.MapPlotPoint
 import com.example.ui.components.NoticeBanner
 import com.example.ui.components.RouteSchematicMap
@@ -80,6 +81,10 @@ fun ActiveTripContent(
   isOnline: Boolean,
   onRefresh: () -> Unit,
   onToggleOrder: (ChecklistOrder) -> Unit,
+  onSubstitute: (Int, Int) -> Unit,
+  onQuoteSubstitutions: (List<Map<String, Any?>>) -> Unit,
+  onConfirmSubstitutions: (String) -> Unit,
+  onCloseSubstitutions: () -> Unit,
   onConfirmStep: (viajeId: Int, steps: List<PasoDto>) -> Unit,
   onRetryPending: (PendingConfirmationEntity) -> Unit,
   onToggleShareLocation: (viajeId: Int, paradaId: Int, enable: Boolean) -> Unit,
@@ -92,6 +97,9 @@ fun ActiveTripContent(
   val isBusy = trips.confirmingParadaId != null
   val context = LocalContext.current
   val ext = LocalTapLinkColors.current
+  trips.substitution?.let { substitution ->
+    SubstitutionDialog(substitution, onQuoteSubstitutions, onConfirmSubstitutions, onCloseSubstitutions)
+  }
   var showFullRoute by remember(viaje.id) { mutableStateOf(false) }
 
   val currentStep = viaje.nextPendingStep
@@ -281,7 +289,13 @@ fun ActiveTripContent(
             }
 
             if (checklist != null) {
-              OrderSection(checklist, enabled = !isBusy && !hasPendingSync, onToggle = onToggleOrder)
+              OrderSection(
+                checklist,
+                enabled = !isBusy && !hasPendingSync,
+                onToggle = onToggleOrder,
+                onSubstitute = { item -> onSubstitute(viaje.id, item.stepId) },
+                currentStepId = currentStep?.id,
+              )
             }
 
             // Compartir GPS en vivo con el cliente (solo en la parada de entrega actual)
@@ -420,7 +434,13 @@ fun ActiveTripContent(
 }
 
 @Composable
-private fun OrderSection(checklist: OrderChecklist, enabled: Boolean, onToggle: (ChecklistOrder) -> Unit) {
+private fun OrderSection(
+  checklist: OrderChecklist,
+  enabled: Boolean,
+  onToggle: (ChecklistOrder) -> Unit,
+  onSubstitute: (ChecklistOrder) -> Unit,
+  currentStepId: Int?,
+) {
   val ext = LocalTapLinkColors.current
   val pickup = checklist.isPickup
   val tag = if (pickup) "pickup" else "delivery"
@@ -511,6 +531,15 @@ private fun OrderSection(checklist: OrderChecklist, enabled: Boolean, onToggle: 
             Checkbox(checked = checked, onCheckedChange = null, enabled = enabled && !order.completado)
           }
           order.lineas.forEach { LineaRow(it, checked = checked) }
+          if (pickup && !order.completado) {
+            OutlinedButton(
+              onClick = { onSubstitute(item) },
+              enabled = enabled && item.stepId == currentStepId,
+              modifier = Modifier.fillMaxWidth().testTag("substitute_order_${item.stepId}_${item.index}"),
+            ) {
+              Text(if (item.stepId == currentStepId) "⇄  Sustituir productos de este pedido" else "Sustitución disponible al llegar a este recojo")
+            }
+          }
         }
       }
     }

@@ -143,6 +143,97 @@ data class PedidoDelPasoDto(
 )
 
 @JsonClass(generateAdapter = true)
+data class SustitucionOpcionesDto(
+  val version: String,
+  val nombre: String,
+  val telefono: String? = null,
+  @Json(name = "whatsapp_url") val whatsappUrl: String? = null,
+  val lineas: List<LineaSustituibleDto> = emptyList(),
+  val cartas: List<CartaSustitucionDto> = emptyList(),
+)
+
+@JsonClass(generateAdapter = true)
+data class LineaSustituibleDto(
+  val clave: String,
+  val codigo: String,
+  @Json(name = "producto_id") val productoId: Int,
+  @Json(name = "variante_producto_id") val varianteProductoId: Int? = null,
+  @Json(name = "categoria_slug") val categoriaSlug: String? = null,
+  @Json(name = "precio_unitario_centimos") val precioCentimos: Int,
+  val destinos: List<Int> = emptyList(),
+  @Json(name = "nombre_producto") val nombreProducto: String,
+  val cantidad: Double,
+  val notas: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class CartaSustitucionDto(
+  val parada: Int,
+  val nombre: String,
+  val codigo: String,
+  val productos: List<ProductoSustitucionDto> = emptyList(),
+)
+
+@JsonClass(generateAdapter = true)
+data class ProductoSustitucionDto(
+  val id: Int,
+  val titulo: String,
+  val descripcion: String? = null,
+  @Json(name = "categoria_slug") val categoriaSlug: String,
+  @Json(name = "precio_centimos") val precioCentimos: Int,
+  val disponible: Boolean,
+  @Json(name = "tiene_variantes") val tieneVariantes: Boolean,
+  val variantes: List<VarianteSustitucionDto> = emptyList(),
+  @Json(name = "es_combo") val esCombo: Boolean,
+  @Json(name = "grupos_opciones") val gruposOpciones: List<GrupoOpcionesSustitucionDto> = emptyList(),
+)
+
+@JsonClass(generateAdapter = true)
+data class VarianteSustitucionDto(val id: Int, val nombre: String, val disponible: Boolean, @Json(name = "precio_centimos") val precioCentimos: Int)
+
+@JsonClass(generateAdapter = true)
+data class GrupoOpcionesSustitucionDto(
+  val id: Int,
+  val nombre: String,
+  @Json(name = "minimo_selecciones") val minimoSelecciones: Int,
+  @Json(name = "maximo_selecciones") val maximoSelecciones: Int,
+  val opciones: List<OpcionSustitucionDto> = emptyList(),
+)
+
+@JsonClass(generateAdapter = true)
+data class OpcionSustitucionDto(
+  @Json(name = "producto_id") val productoId: Int?,
+  @Json(name = "variante_producto_id") val varianteProductoId: Int?,
+  val nombre: String,
+  val disponible: Boolean,
+  @Json(name = "adicional_centimos") val adicionalCentimos: Int,
+)
+
+@JsonClass(generateAdapter = true)
+data class CotizacionSustitucionDto(
+  val firma: String? = null,
+  val totales: List<TotalSustitucionDto> = emptyList(),
+  val ajustes: List<AjusteSustitucionDto> = emptyList(),
+)
+
+@JsonClass(generateAdapter = true)
+data class TotalSustitucionDto(
+  val codigo: String,
+  val local: String,
+  @Json(name = "antes_centimos") val antesCentimos: Int,
+  @Json(name = "despues_centimos") val despuesCentimos: Int,
+)
+
+@JsonClass(generateAdapter = true)
+data class AjusteSustitucionDto(
+  val codigos: List<String>,
+  @Json(name = "saldo_anterior_centimos") val saldoAnteriorCentimos: Int,
+  @Json(name = "cambio_centimos") val cambioCentimos: Int,
+  @Json(name = "diferencia_centimos") val diferenciaCentimos: Int,
+  @Json(name = "pago_url") val pagoUrl: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
 data class PasoDto(
   val id: Int,
   val tipo: String,

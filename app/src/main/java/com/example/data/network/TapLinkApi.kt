@@ -20,6 +20,8 @@ import com.example.data.model.SolicitudRetiroRequest
 import com.example.data.model.SolicitudRetiroResponse
 import com.example.data.model.UbicacionEntregaRequest
 import com.example.data.model.UbicacionResponse
+import com.example.data.model.SustitucionOpcionesDto
+import com.example.data.model.CotizacionSustitucionDto
 import okhttp3.RequestBody
 import retrofit2.Response
 import retrofit2.http.Body
@@ -73,6 +75,23 @@ interface TapLinkApi {
     @Path("parada") paradaId: Int,
     @Body body: ConfirmarPasoRequest,
   ): Response<ConfirmarPasoResponse>
+
+  @GET("viajes/{id}/paradas/{parada}/sustituciones")
+  suspend fun consultarSustituciones(@Path("id") viajeId: Int, @Path("parada") paradaId: Int): Response<SustitucionOpcionesDto>
+
+  @POST("viajes/{id}/paradas/{parada}/sustituciones/cotizar")
+  suspend fun cotizarSustituciones(
+    @Path("id") viajeId: Int,
+    @Path("parada") paradaId: Int,
+    @Body body: RequestBody,
+  ): Response<CotizacionSustitucionDto>
+
+  @POST("viajes/{id}/paradas/{parada}/sustituciones/confirmar")
+  suspend fun confirmarSustituciones(
+    @Path("id") viajeId: Int,
+    @Path("parada") paradaId: Int,
+    @Body body: RequestBody,
+  ): Response<CotizacionSustitucionDto>
 
   @PUT("viajes/{id}/ubicacion")
   suspend fun compartirUbicacion(

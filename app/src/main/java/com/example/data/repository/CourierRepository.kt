@@ -24,6 +24,8 @@ import com.example.data.model.SolicitudRetiroRequest
 import com.example.data.model.SolicitudRetiroResponse
 import com.example.data.model.UbicacionEntregaRequest
 import com.example.data.model.UbicacionResponse
+import com.example.data.model.SustitucionOpcionesDto
+import com.example.data.model.CotizacionSustitucionDto
 import com.example.data.network.ApiClientFactory
 import com.example.data.network.ApiResult
 import com.example.data.network.safeApiCall
@@ -32,6 +34,11 @@ import com.example.data.storage.AppPreferences
 import com.example.data.storage.AppPreferencesStore
 import com.example.data.storage.SecureSessionStore
 import java.util.UUID
+import org.json.JSONArray
+import org.json.JSONObject
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
 import kotlinx.coroutines.flow.Flow
 
 class CourierRepository(
@@ -200,6 +207,41 @@ class CourierRepository(
     )
     queueDao.upsertConfirmation(entity)
     return executeConfirmationEntity(entity)
+  }
+
+  suspend fun getSubstitutionOptions(viajeId: Int, paradaId: Int): ApiResult<SustitucionOpcionesDto> {
+    val result = safeApiCall(apiFactory.moshi) { currentApi().consultarSustituciones(viajeId, paradaId) }
+    if (result is ApiResult.Error && result.isUnauthorized) clearLocalSession()
+    return result
+  }
+
+  suspend fun quoteSubstitutions(viajeId: Int, paradaId: Int, body: Map<String, Any?>): ApiResult<CotizacionSustitucionDto> {
+    val request = substitutionRequestBody(body)
+    val result = safeApiCall(apiFactory.moshi) { currentApi().cotizarSustituciones(viajeId, paradaId, request) }
+    if (result is ApiResult.Error && result.isUnauthorized) clearLocalSession()
+    return result
+  }
+
+  suspend fun confirmSubstitutions(viajeId: Int, paradaId: Int, body: Map<String, Any?>): ApiResult<CotizacionSustitucionDto> {
+    val request = substitutionRequestBody(body)
+    val result = safeApiCall(apiFactory.moshi) { currentApi().confirmarSustituciones(viajeId, paradaId, request) }
+    if (result is ApiResult.Error && result.isUnauthorized) clearLocalSession()
+    return result
+  }
+
+  /** Moshi omite valores null por defecto. La API exige reemplazo:null al retirar unidades. */
+  private fun substitutionRequestBody(values: Map<String, Any?>): RequestBody {
+    fun jsonValue(value: Any?): Any = when (value) {
+      null -> JSONObject.NULL
+      is Map<*, *> -> JSONObject().apply {
+        value.forEach { (key, item) -> if (key is String) put(key, jsonValue(item)) }
+      }
+      is Iterable<*> -> JSONArray().apply { value.forEach { put(jsonValue(it)) } }
+      else -> value
+    }
+
+    val json = jsonValue(values) as JSONObject
+    return json.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
   }
 
   suspend fun retryPendingConfirmation(entity: PendingConfirmationEntity): ApiResult<ConfirmarPasoResponse> =
