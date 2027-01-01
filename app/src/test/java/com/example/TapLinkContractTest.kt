@@ -1,7 +1,9 @@
 package com.example
 
 import com.example.data.model.CourierFormatters
+import com.example.data.model.CotizacionSustitucionDto
 import com.example.data.model.PanelViajesResponse
+import com.example.data.model.PasoDto
 import com.example.data.network.ApiUrlNormalizer
 import com.squareup.moshi.Moshi
 import org.junit.Assert.assertEquals
@@ -14,6 +16,35 @@ import org.junit.Test
 class TapLinkContractTest {
 
   private val moshi = Moshi.Builder().build()
+
+  @Test
+  fun substitutionAndDeliveryKeepDeferredAndImmediateAmountsSeparate() {
+    val quote = moshi.adapter(CotizacionSustitucionDto::class.java).fromJson("""
+      {"firma":"signed","totales":[],"ajustes":[
+        {"codigos":["M-A"],"saldo_anterior_centimos":-200,"cambio_centimos":290,"diferencia_centimos":90,"diferido":true},
+        {"codigos":["M-X"],"saldo_anterior_centimos":0,"cambio_centimos":200,"diferencia_centimos":200,"diferido":false}
+      ]}
+    """)!!
+    assertEquals(listOf(true, false), quote.ajustes.map { it.diferido })
+    assertEquals(90, quote.ajustes.first().diferenciaCentimos)
+
+    val adapter = moshi.adapter(PasoDto::class.java)
+    val step = """
+      "id":201,"orden":3,"tipo":"entrega","estado":"pendiente","nombre":"Ana","direccion":"Casa",
+      "latitud":"-12.1","longitud":"-76.8","listo":true,"incluidas":[201,204],"codigos":["M-A","M-X"]
+    """
+    val mixed = adapter.fromJson("""
+      {$step,"puede_confirmar":false,"diferido_centimos":90,"saldo_centimos":200,
+       "pagos_sustitucion":["https://example.org/pago"]}
+    """)!!
+    assertEquals(90, mixed.diferidoCentimos)
+    assertEquals(200, mixed.saldoCentimos)
+    assertEquals(listOf("https://example.org/pago"), mixed.pagosSustitucion)
+    val deferred = adapter.fromJson("""{$step,"puede_confirmar":true,"diferido_centimos":90}""")!!
+    assertEquals(0, deferred.saldoCentimos)
+    assertTrue(deferred.pagosSustitucion.isEmpty())
+    assertEquals(0, adapter.fromJson("""{$step,"puede_confirmar":true}""")!!.diferidoCentimos)
+  }
 
   @Test
   fun formatPenAndCommissionBp_matchesSpec() {

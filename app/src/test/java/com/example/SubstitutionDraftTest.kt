@@ -82,6 +82,28 @@ class SubstitutionDraftTest {
     assertTrue(message.contains("Sin saldo pendiente"))
   }
 
+  @Test fun deferredMessageUsesTheServerDecisionAndSharesOnlyImmediateLinks() {
+    val deferred = AjusteSustitucionDto(listOf("M-A"), -200, 290, 90, diferido = true)
+    val quote = CotizacionSustitucionDto(ajustes = listOf(deferred))
+    val preview = session.copy(quote = quote).summaryMessage()
+    assertTrue(preview.contains("Si confirmas"))
+    assertTrue(preview.contains("S/ 0.90"))
+    assertTrue(preview.contains("próxima compra"))
+    assertFalse(preview.contains("antes de la entrega"))
+
+    val result = quote.copy(ajustes = listOf(
+      deferred.copy(pagoUrl = "https://example.org/anterior"),
+      AjusteSustitucionDto(listOf("M-X"), 0, 200, 200, "https://example.org/vigente"),
+    ))
+    val message = session.copy(result = result).summaryMessage()
+    assertTrue(message.contains("M-A · La diferencia de S/ 0.90 se sumará automáticamente a tu próxima compra"))
+    assertTrue(message.contains("M-X · Saldo por pagar en línea antes de la entrega: S/ 2.00"))
+    assertFalse(message.contains("Si confirmas"))
+    assertFalse(message.contains("https://example.org/anterior"))
+    assertTrue(message.contains("https://example.org/vigente"))
+    assertFalse(message.contains("Mis pedidos"))
+  }
+
   @Test fun anyPickupAtTheCurrentStoreCanBeEditedWithoutReceivingEarlierOrders() {
     val trips = TripsUiState(viajeActivo = pickupTrip)
     val checklist = requireNotNull(trips.checklist)

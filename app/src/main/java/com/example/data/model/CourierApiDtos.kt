@@ -237,6 +237,7 @@ data class AjusteSustitucionDto(
   @Json(name = "cambio_centimos") val cambioCentimos: Int,
   @Json(name = "diferencia_centimos") val diferenciaCentimos: Int,
   @Json(name = "pago_url") val pagoUrl: String? = null,
+  val diferido: Boolean = false,
 )
 
 @JsonClass(generateAdapter = true)
@@ -259,6 +260,7 @@ data class PasoDto(
   val pedidos: List<PedidoDelPasoDto> = emptyList(),
   @Json(name = "saldo_centimos") val saldoCentimos: Int = 0,
   @Json(name = "pagos_sustitucion") val pagosSustitucion: List<String> = emptyList(),
+  @Json(name = "diferido_centimos") val diferidoCentimos: Int = 0,
 ) {
   val isRecojo: Boolean get() = tipo == "recojo"
   val isEntrega: Boolean get() = tipo == "entrega"

@@ -162,15 +162,13 @@ private fun signedPrice(amount: Int) = when {
 private fun BalanceCard(adjustment: AjusteSustitucionDto, applied: Boolean) {
   val colors = LocalTapLinkColors.current
   val net = adjustment.diferenciaCentimos
-  val accent = if (net > 0) colors.warnAccent else colors.successAccent
-  Panel(color = if (net > 0) colors.warnContainer else colors.successContainer, border = androidx.compose.ui.graphics.Color.Transparent) {
+  val balance = adjustment.balance
+  val dueNow = balance == SubstitutionBalance.DUE_NOW
+  val accent = if (dueNow) colors.warnAccent else colors.successAccent
+  Panel(color = if (dueNow) colors.warnContainer else colors.successContainer, border = androidx.compose.ui.graphics.Color.Transparent) {
     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
       Caption(adjustment.codigos.joinToString(" · "), color = accent)
-      Text(when {
-        net > 0 -> "Por pagar en línea"
-        net < 0 -> "Saldo a favor"
-        else -> "Sin saldo pendiente"
-      }, style = MaterialTheme.typography.titleMedium)
+      Text(balance.label, style = MaterialTheme.typography.titleMedium)
       Text(formatPen(abs(net)), style = MaterialTheme.typography.headlineMedium, color = accent, fontWeight = FontWeight.Bold)
       if (adjustment.saldoAnteriorCentimos != 0) {
         HorizontalDivider(color = accent.copy(alpha = .25f))
@@ -183,11 +181,17 @@ private fun BalanceCard(adjustment: AjusteSustitucionDto, applied: Boolean) {
           Caption(signedPrice(adjustment.cambioCentimos))
         }
       }
-      when {
-        net > 0 && applied && adjustment.pagoUrl.isNullOrBlank() ->
-          Caption("Enlace no disponible. Actualiza el viaje y consulta a Operaciones si persiste.")
-        net > 0 -> Caption("El cliente debe pagar antes de la entrega.")
-        net < 0 -> Caption("Se descontará de próximos cambios de esta compra. El reembolso restante se gestionará en un máximo de 12 horas.")
+      when (balance) {
+        SubstitutionBalance.DEFERRED -> Caption(
+          if (applied) "Se sumará automáticamente a la próxima compra del cliente. No lo cobres al entregar."
+          else "Si el cliente acepta, se cobrará en su próxima compra. No afecta esta entrega."
+        )
+        SubstitutionBalance.DUE_NOW -> Caption(
+          if (applied && adjustment.pagoUrl.isNullOrBlank()) "Enlace no disponible. Actualiza el viaje y consulta a Operaciones si persiste."
+          else "El cliente debe pagar antes de la entrega."
+        )
+        SubstitutionBalance.CREDIT -> Caption("Se descontará de próximos cambios de esta compra. El reembolso restante se gestionará en un máximo de 12 horas.")
+        SubstitutionBalance.SETTLED -> Unit
       }
     }
   }
@@ -252,9 +256,12 @@ internal fun ColumnScope.SubstitutionSummary(
     }
     items(totals.ajustes) { BalanceCard(it, applied) }
     item {
-      ContactActions(options.telefono, options.whatsappUrl, state::summaryMessage,
-        if (!applied) "Enviar resumen" else if (totals.ajustes.any { !it.pagoUrl.isNullOrBlank() }) "Enviar enlace de pago"
-        else "Avisar al cliente", !state.saving)
+      val label = when {
+        !applied -> "Enviar resumen"
+        totals.ajustes.any { it.balance == SubstitutionBalance.DUE_NOW && !it.pagoUrl.isNullOrBlank() } -> "Enviar enlace de pago"
+        else -> "Avisar al cliente"
+      }
+      ContactActions(options.telefono, options.whatsappUrl, state::summaryMessage, label, !state.saving)
     }
     item {
       Text("Cambios por producto", style = MaterialTheme.typography.titleMedium)
@@ -308,15 +315,13 @@ private fun ApprovalSheet(
       Text("Autorización de ${options.nombre}", style = MaterialTheme.typography.titleLarge)
       totals.ajustes.forEach { adjustment ->
         val net = adjustment.diferenciaCentimos
+        val balance = adjustment.balance
         Surface(shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth(),
-          color = if (net > 0) LocalTapLinkColors.current.warnContainer else LocalTapLinkColors.current.successContainer) {
+          color = if (balance == SubstitutionBalance.DUE_NOW) LocalTapLinkColors.current.warnContainer else LocalTapLinkColors.current.successContainer) {
           Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Caption(adjustment.codigos.joinToString(" · "))
-            Text(when {
-              net > 0 -> "Por pagar en línea · ${formatPen(net)}"
-              net < 0 -> "Saldo a favor · ${formatPen(-net)}"
-              else -> "Sin saldo pendiente"
-            }, style = MaterialTheme.typography.titleMedium)
+            Text(if (net == 0) balance.label else "${balance.label} · ${formatPen(abs(net))}",
+              style = MaterialTheme.typography.titleMedium)
           }
         }
       }
@@ -350,7 +355,12 @@ private fun ApprovalSheet(
       }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Checkbox(approved, onCheckedChange = null, enabled = channel != null && !saving)
-        Text("El cliente aprobó los productos, las cantidades y el importe final.", style = MaterialTheme.typography.bodyMedium)
+        Text(
+          if (totals.ajustes.any { it.balance == SubstitutionBalance.DEFERRED })
+            "El cliente aprobó los productos, las cantidades y cada importe, incluido el cobro en su próxima compra."
+          else "El cliente aprobó los productos, las cantidades y el importe final.",
+          style = MaterialTheme.typography.bodyMedium,
+        )
       }
       Button(
         onClick = { channel?.let(onConfirm) }, enabled = approved && channel != null && !saving,
@@ -363,7 +373,25 @@ private fun ApprovalSheet(
 }
 
 @Composable
-internal fun PaymentReminder(step: PasoDto, onRefresh: () -> Unit) {
+internal fun DeliveryPayments(step: PasoDto, onRefresh: () -> Unit) {
+  if (step.saldoCentimos > 0) PaymentReminder(step, onRefresh)
+  if (step.diferidoCentimos > 0) {
+    val colors = LocalTapLinkColors.current
+    Panel(color = colors.successContainer, border = androidx.compose.ui.graphics.Color.Transparent) {
+      Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Icon(Icons.Outlined.Schedule, null, tint = colors.successAccent)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+          Text("Próxima compra · ${formatPen(step.diferidoCentimos)}", style = MaterialTheme.typography.titleMedium)
+          Caption("No cobres este importe al entregar.", color = colors.successAccent)
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun PaymentReminder(step: PasoDto, onRefresh: () -> Unit) {
   Panel(color = LocalTapLinkColors.current.warnContainer) {
     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
       Text("Pago pendiente · ${formatPen(step.saldoCentimos)}", style = MaterialTheme.typography.titleMedium)

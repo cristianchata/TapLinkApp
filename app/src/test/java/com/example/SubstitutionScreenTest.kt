@@ -41,6 +41,34 @@ class SubstitutionScreenTest {
     compose.onNodeWithTag("pickup_order_101_1").assertIsOff()
   }
 
+  @Test fun deferredChargeIsDisclosedBeforeApprovalAndNeverOffersAnImmediatePayment() {
+    val line = LineaSustituibleDto("101-0", "M-A", 3, precioCentimos = 2000,
+      nombreProducto = "Lomo saltado", cantidad = 3.0)
+    val options = SustitucionOpcionesDto("v1", "Ana", "900000001", "https://wa.me/51900000001", lineas = listOf(line))
+    val quote = CotizacionSustitucionDto("signed",
+      ajustes = listOf(AjusteSustitucionDto(listOf("M-A"), -200, 290, 90, diferido = true)))
+    var state by mutableStateOf(SubstitutionUiState(42, 101, "Centro", listOf(line.codigo), emptySet(),
+      loading = false, options = options, quote = quote))
+    compose.setContent {
+      TapLinkTheme {
+        SubstitutionScreen(state, onEdit = {}, onQuote = {},
+          onConfirm = { state = state.copy(result = quote.copy(firma = null)) }, onRetry = {}, onClose = {})
+      }
+    }
+    compose.onNodeWithText("Próxima compra").assertExists()
+    compose.onNodeWithText("S/ 0.90").assertExists()
+    compose.onNodeWithText("Enviar resumen").assertExists()
+    compose.onNodeWithText("Registrar autorización").performClick()
+    compose.onNodeWithText("Próxima compra · S/ 0.90").assertExists()
+    compose.onNodeWithText("WhatsApp").performScrollTo().performClick()
+    compose.onNodeWithText("el cobro en su próxima compra", substring = true).performScrollTo().performClick()
+    compose.onNodeWithText("Confirmar cambios").performScrollTo().performClick()
+    compose.onNodeWithText("Cambios confirmados").assertExists()
+    compose.onNodeWithText("Avisar al cliente").assertExists()
+    compose.onNodeWithText("Enviar enlace de pago").assertDoesNotExist()
+    compose.onNodeWithText("Enlace no disponible", substring = true).assertDoesNotExist()
+  }
+
   @Test fun partialReplacementRequiresAvailabilityAndApprovalOfTheQuotedAmount() {
     val line = LineaSustituibleDto("x", "M-52D6LP", 3, categoriaSlug = "platos", precioCentimos = 2000,
       destinos = listOf(101, 102), nombreProducto = "Lomo saltado", cantidad = 3.0, notas = "Sin cebolla")

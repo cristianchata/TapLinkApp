@@ -170,6 +170,21 @@ fun SubstitutionUiState.inquiryMessage() = buildString {
   append("\n\n¿Qué prefieres? Te confirmaré el importe antes de hacer los cambios.")
 }
 
+internal enum class SubstitutionBalance(val label: String) {
+  DUE_NOW("Por pagar en línea"),
+  DEFERRED("Próxima compra"),
+  CREDIT("Saldo a favor"),
+  SETTLED("Sin saldo pendiente"),
+}
+
+internal val AjusteSustitucionDto.balance: SubstitutionBalance
+  get() = when {
+    diferenciaCentimos < 0 -> SubstitutionBalance.CREDIT
+    diferenciaCentimos == 0 -> SubstitutionBalance.SETTLED
+    diferido -> SubstitutionBalance.DEFERRED
+    else -> SubstitutionBalance.DUE_NOW
+  }
+
 fun SubstitutionUiState.summaryMessage(): String = buildString {
   val applied = result != null
   append(if (applied) "¡Listo! Se confirmaron los cambios en tu pedido." else "¿Me confirmas estos cambios y el importe final?")
@@ -180,13 +195,17 @@ fun SubstitutionUiState.summaryMessage(): String = buildString {
   (result ?: quote)?.ajustes?.forEach {
     val amount = it.diferenciaCentimos
     append("\n\n${it.codigos.joinToString()} · ")
-    when {
-      amount > 0 -> {
+    when (it.balance) {
+      SubstitutionBalance.DEFERRED -> {
+        if (!applied) append("Si confirmas, la diferencia") else append("La diferencia")
+        append(" de ${formatPen(amount)} se sumará automáticamente a tu próxima compra. No pagas este importe al recibir el pedido.")
+      }
+      SubstitutionBalance.DUE_NOW -> {
         append("Saldo por pagar en línea antes de la entrega: ${formatPen(amount)}.")
         if (applied) append(if (it.pagoUrl.isNullOrBlank()) " Revisa Mis pedidos." else "\n${it.pagoUrl}")
       }
-      amount < 0 -> append("${formatPen(-amount)} a favor. Gestionaremos el reembolso del saldo restante en un máximo de 12 horas. El abono depende de tu banco.")
-      else -> append("Sin saldo pendiente.")
+      SubstitutionBalance.CREDIT -> append("${formatPen(-amount)} a favor. Gestionaremos el reembolso del saldo restante en un máximo de 12 horas. El abono depende de tu banco.")
+      SubstitutionBalance.SETTLED -> append("Sin saldo pendiente.")
     }
   }
 }

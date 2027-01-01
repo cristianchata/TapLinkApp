@@ -79,6 +79,39 @@ class ActiveTripScreenTest {
     assertEquals(listOf(listOf(restaurant, secondOrder)), confirmed)
   }
 
+  @Test fun groupedDeliveryUnlocksAfterImmediatePaymentAndKeepsTheDeferredNotice() {
+    val deferred = multiDelivery.copy(diferidoCentimos = 90, whatsappUrl = "https://wa.me/51900000001")
+    val mixed = deferred.copy(saldoCentimos = 200, pagosSustitucion = listOf("https://example.org/pago"), puedeConfirmar = false)
+    fun trip(step: PasoDto) = deliveryTrip.copy(paradas = deliveryTrip.paradas.dropLast(1) + step)
+    var trips by mutableStateOf(TripsUiState(viajeActivo = trip(mixed)))
+    val confirmed = mutableListOf<PasoDto>()
+    compose.setContent {
+      TapLinkTheme {
+        ActiveTripContent(
+          trips = trips, isOnline = true, onRefresh = { trips = trips.withTrip(trip(deferred)) },
+          onToggleOrder = { trips = trips.copy(checklist = trips.checklist!!.toggle(it)) },
+          onConfirmStep = { _, steps -> confirmed.addAll(steps) }, onRetryPending = {},
+          onToggleShareLocation = { _, _, _ -> }, onDismissNotice = {},
+        )
+      }
+    }
+    compose.onNodeWithText("Pago pendiente · S/ 2.00").assertExists()
+    compose.onNodeWithText("Próxima compra · S/ 0.90").assertExists()
+    compose.onNodeWithText("Reenviar pago").assertExists()
+    for (index in 0..2) {
+      compose.onNodeWithTag("delivery_order_201_$index").performScrollTo().performClick()
+    }
+    val button = compose.onNodeWithTag("confirm_step_button")
+    button.assertIsNotEnabled()
+    compose.onNodeWithText("Verificar pago").performScrollTo().performClick()
+    compose.onNodeWithText("Próxima compra · S/ 0.90").assertExists()
+    compose.onNodeWithText("Pago pendiente", substring = true).assertDoesNotExist()
+    compose.onNodeWithText("Reenviar pago").assertDoesNotExist()
+    compose.onNodeWithText("Verificar pago").assertDoesNotExist()
+    button.assertIsEnabled().performScrollTo().performClick()
+    assertEquals(listOf(deferred), confirmed)
+  }
+
   @Test fun deliveryRequiresAllRestaurantsAndTheExtraBeforeOneConfirmation() {
     val confirmed = showTrip(deliveryTrip)
     val button = compose.onNodeWithTag("confirm_step_button")

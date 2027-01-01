@@ -257,7 +257,7 @@ class CourierViewModel(application: Application) : AndroidViewModel(application)
     val uncertain = request.quote != null && (error.isNetworkError || error.code >= 500 || error.code <= 0 || error.code == 408 || error.code in 200..299)
     val failed = request.copy(loading = false, saving = false, quote = null, error = when {
       uncertain -> "No pudimos verificar el resultado. Revisa el pedido actualizado antes de hacer más cambios."
-      error.isConflict -> "El pedido o los precios cambiaron. Vuelve a abrir Sustituciones."
+      error.isConflict -> "Cambió el pedido, el importe o la forma de cobro. Vuelve a cotizar y pide autorización al cliente."
       else -> error.summaryMessage()
     })
     if (uncertain || error.isConflict || error.isNotFound || error.isForbidden) {
@@ -864,7 +864,9 @@ class CourierViewModel(application: Application) : AndroidViewModel(application)
           _uiState.update {
             it.copy(trips = it.trips.copy(confirmingParadaId = null, noticeMessage = msg), snackMessage = msg)
           }
-          if (result.isConflict || result.isNotFound) loadTrips(silent = false)
+          if (result.isConflict || result.isNotFound || (step.isEntrega && result.isValidation)) {
+            loadTrips(silent = false)
+          }
           return@launch
         }
         if (_uiState.value.trips.sharingParadaId == step.id) {

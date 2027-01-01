@@ -283,8 +283,8 @@ fun ActiveTripContent(
               }
             }
 
-            if (currentStep.isEntrega && currentStep.saldoCentimos > 0) {
-              PaymentReminder(currentStep, onRefresh)
+            if (currentStep.isEntrega) {
+              steps.forEach { DeliveryPayments(it, onRefresh) }
             }
             if (trips.requiresTripRefresh) {
               TextButton(onClick = onRefresh) { Text("Actualizar pedidos antes de continuar") }
